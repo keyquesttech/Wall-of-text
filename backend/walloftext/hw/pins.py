@@ -31,6 +31,8 @@ def claims(cfg: dict) -> dict[int, str]:
 
     if cfg.get("button", {}).get("enabled", True):
         take(cfg["button"].get("pin", 17), "the button")
+    if cfg.get("button2", {}).get("enabled"):
+        take(cfg["button2"].get("pin", 27), "button 2")
     if cfg.get("led", {}).get("enabled", True):
         take(cfg["led"].get("pin", 18), "the panel light")
     fan = cfg.get("fan", {})
@@ -66,6 +68,8 @@ def problems(cfg: dict) -> dict[str, str]:
 
     if cfg.get("button", {}).get("enabled", True):
         check("button", (int(cfg["button"].get("pin", 17)),), "the button")
+    if cfg.get("button2", {}).get("enabled"):
+        check("button2", (int(cfg["button2"].get("pin", 27)),), "button 2")
     if cfg.get("led", {}).get("enabled", True):
         check("led", (int(cfg["led"].get("pin", 18)),), "the panel light")
     fan = cfg.get("fan", {})

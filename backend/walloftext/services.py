@@ -77,28 +77,33 @@ class Services:
         self.print_image(img, "System", "Connected")
 
     # ------------------------------------------------------------ button --
-    def on_gesture(self, gesture: str) -> None:
-        """May be called from the GPIO thread."""
+    def on_gesture(self, gesture: str, which: int = 1) -> None:
+        """May be called from the GPIO thread. `which` is 1 or 2 (the second panel button)."""
         if self.loop is None:
             return
-        self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self._handle_gesture(gesture)))
+        self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self._handle_gesture(gesture, which)))
 
-    async def _handle_gesture(self, gesture: str) -> None:
+    def on_gesture2(self, gesture: str) -> None:
+        # The 30 s Wi-Fi reset belongs to button 1 only; a very long hold on button 2 is a long press.
+        self.on_gesture("long" if gesture == "reset" else gesture, 2)
+
+    async def _handle_gesture(self, gesture: str, which: int = 1) -> None:
         from . import actions
 
-        log.info("button: %s", gesture)
-        self.events.publish("button", {"gesture": gesture})
-        if gesture == "reset":
+        name = "Button" if which == 1 else "Button 2"
+        log.info("%s: %s", name.lower(), gesture)
+        self.events.publish("button", {"gesture": gesture, "button": which})
+        if gesture == "reset" and which == 1:
             await self.wifi.reset()
             self.led_ctl.update()
             return
-        action = self.app_settings.get("button").get(gesture, "none")
+        action = self.app_settings.get("button" if which == 1 else "button2").get(gesture, "none")
         try:
-            msg = await actions.run(self, action, source="Button")
+            msg = await actions.run(self, action, source="Button")  # History groups both buttons
         except Exception:
-            log.exception("button action %s failed", action)
+            log.exception("%s action %s failed", name.lower(), action)
             msg = "That didn't work."
-        self.events.publish("toast", {"message": f"Button: {msg}"})
+        self.events.publish("toast", {"message": f"{name}: {msg}"})
 
     def on_reset_armed(self) -> None:
         self.led.set("triple_blink")
@@ -145,7 +150,8 @@ def build(settings: Settings | None = None, nm=None) -> Services:
     app_settings.listeners.append(lambda merged: events.publish("settings", merged))
     detector = GestureDetector(svc.on_gesture, svc.on_reset_armed)
     # Button, panel light, fan and LED strips: built from Settings, rebuilt when they change
-    svc.hw = Hardware(svc, real, detector)
+    detector2 = GestureDetector(svc.on_gesture2)
+    svc.hw = Hardware(svc, real, detector, detector2)
     svc.hw.led = led
     svc.hw.apply(force=True)
     svc.button = svc.hw.button

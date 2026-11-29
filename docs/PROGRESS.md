@@ -1,5 +1,25 @@
 # Progress
 
+## 29 Nov 2026: controls, popups, Lights page, second button, progress bar
+- New shared controls in `frontend/src/components/controls.tsx`, used everywhere:
+  - **Slider**: tap or drag anywhere on it (not only on the thumb), live value while dragging and
+    saved on release; a vertical swipe still scrolls the page on a phone.
+  - **NumberField**: − value + (the buttons repeat when held), typed values checked on Enter or
+    leaving the box. No browser spinners or scroll-wheel changes.
+  - **Select**: replaces every `<select>`. A glass popover on a computer and a bottom sheet on a
+    phone, with arrow keys, type-ahead and a search box for long lists (time zones).
+  - **TimeField**: replaces `type=time`; opens the wheel picker (now also draggable).
+  - **ColourWheel**: the colour editor no longer opens the browser's colour dialog. It has a
+    hue/saturation wheel with brightness, or red/green/blue sliders with numbers, plus presets and hex.
+- Settings › Hardware: **Lights** replaces Panel light and LED strip. Switch on the panel light,
+  the LED strip or both; each section appears when it's on. `/settings/light` and `/settings/strip`
+  open Lights.
+- Settings › **Buttons**: "Add a second button" (`button2` settings, GPIO27 by default, its own
+  press/double/long actions, pin clash checks). The 30 s Wi-Fi reset stays on button 1 only.
+- LED strip "Print progress": a status bar from LED 1 to the last LED that eases smoothly, has a
+  gently pulsing front LED, uses the "To go" colour as picked, and stays full for 2 s when the
+  print finishes. Try on Printing now fills the bar over the preview.
+
 ## 28 Nov 2026 (later): LED strip gamma, token kept out of logs
 - LED strips: colours are gamma-corrected (2.6) before they're sent, then brightness is applied,
   so mixed colours (e.g. #39FF88) look like the colour picked instead of white-ish. The settings

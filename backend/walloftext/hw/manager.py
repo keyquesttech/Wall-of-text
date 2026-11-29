@@ -58,14 +58,17 @@ class NoButton:
 
 
 class Hardware:
-    GROUPS = ("button", "led", "fan", "neopixel")
+    GROUPS = ("button", "button2", "led", "fan", "neopixel")
 
-    def __init__(self, svc: "Services", real: bool, detector: GestureDetector):
+    def __init__(self, svc: "Services", real: bool, detector: GestureDetector,
+                 detector2: GestureDetector | None = None):
         self.svc = svc
         self.real = real
         self.detector = detector
+        self.detector2 = detector2 or GestureDetector(lambda g: None)
         self.led = SwitchableLed()
         self.button: Any = NoButton()
+        self.button2: Any = NoButton()
         self.fan: FanController | None = None
         self.neo: NeoPixelController | None = None
         self.errors: dict[str, str] = {}
@@ -92,7 +95,7 @@ class Hardware:
     @staticmethod
     def _hw_part(group: str, c: dict) -> dict:
         """Only the settings that need the device rebuilt (not colours, speeds or actions)."""
-        if group == "button":
+        if group in ("button", "button2"):
             return {k: c.get(k) for k in ("enabled", "pin")}
         if group == "led":
             return {k: c.get(k) for k in ("enabled", "pin")}
@@ -102,22 +105,28 @@ class Hardware:
                 "strips": [{k: s.get(k) for k in ("pin", "count")} for s in c.get("strips") or []]}
 
     def _build_button(self, c: dict, bad: dict) -> None:
-        self.button.close()
-        self.button = NoButton()
-        self.errors.pop("button", None)
-        if not c.get("enabled", True):
-            return
-        if "button" in bad:
-            self.errors["button"] = bad["button"]
-            return
+        self.button = self._make_button("button", c, bad, c.get("enabled", True), 17, self.detector, self.button)
+
+    def _build_button2(self, c: dict, bad: dict) -> None:
+        self.button2 = self._make_button("button2", c, bad, c.get("enabled", False), 27, self.detector2, self.button2)
+
+    def _make_button(self, key: str, c: dict, bad: dict, enabled: bool, default_pin: int,
+                     detector: GestureDetector, old: Any) -> Any:
+        old.close()
+        self.errors.pop(key, None)
+        if not enabled:
+            return NoButton()
+        if key in bad:
+            self.errors[key] = bad[key]
+            return NoButton()
         if not self.real:
-            self.button = MockButton(self.detector)
-            return
+            return MockButton(detector)
         try:
-            self.button = GpioButton(int(c.get("pin", 17)), self.detector)
+            return GpioButton(int(c.get("pin", default_pin)), detector)
         except Exception as exc:
-            log.warning("button unavailable: %s", exc)
-            self.errors["button"] = f"Can't use GPIO{c.get('pin', 17)}: {exc}"[:160]
+            log.warning("%s unavailable: %s", key, exc)
+            self.errors[key] = f"Can't use GPIO{c.get('pin', default_pin)}: {exc}"[:160]
+            return NoButton()
 
     def _build_led(self, c: dict, bad: dict) -> None:
         self.errors.pop("led", None)
@@ -203,6 +212,7 @@ class Hardware:
     def close(self) -> None:
         with self._lock:
             self.button.close()
+            self.button2.close()
             self.led.swap(None)
             if self.fan:
                 self.fan.stop()
@@ -214,11 +224,12 @@ class Hardware:
         cfg = self._cfg()
         neo = None
         if self.neo:
-            neo = {"event": self.neo.current()[0], "progress": round(self.neo.progress, 2),
+            neo = {"event": self.neo.current()[0], "progress": round(self.neo.shown, 2),
                    "frames": [["#%02x%02x%02x" % p for p in s.frame] for s in self.neo.strips]}
         return {
             "real": self.real,
             "button": {"on": not isinstance(self.button, NoButton), "error": self.errors.get("button")},
+            "button2": {"on": not isinstance(self.button2, NoButton), "error": self.errors.get("button2")},
             "led": {"on": self.led.impl is not None, "error": self.errors.get("led"), "pattern": self.led.pattern},
             "fan": {"on": self.fan is not None, "error": self.errors.get("fan"), **(self.fan.status() if self.fan else {})},
             "neopixel": {"on": self.neo is not None, "error": self.errors.get("neopixel"),

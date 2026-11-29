@@ -177,7 +177,7 @@ def test_colour_order_api(client):
     assert client.post("/api/hw/neopixel/color", json={"color": "#00ff00"}).json()["ok"]
     for _ in range(40):
         f = client.get("/api/hw").json()["neopixel"]["live"]["frames"][0]
-        if f[0] != "#000000" and f[0][3:5] != "00":
+        if f[0][3:5] != "00" and f[0][1:3] == "00" and f[0][5:7] == "00":  # wait for the test colour
             break
         time.sleep(0.05)
     assert f[0][1:3] == "00" and f[0][5:7] == "00"  # green only
@@ -195,3 +195,52 @@ def test_strip_colours_are_gamma_corrected_but_preview_is_not():
     s = Strip(10, 2)
     s.show([hex_rgb("#39FF88")] * 2, 1.0)
     assert s.frame[0] == (0x39, 0xFF, 0x88)  # the page shows the colour as picked
+
+
+def test_progress_bar_fills_from_led_one():
+    green, dark = hex_rgb("#00ff00"), hex_rgb("#001000")
+    assert render("progress", [green, dark], 10, 0, progress=0) == [dark] * 10
+    assert render("progress", [green, dark], 10, 0, progress=1) == [green] * 10
+    bar = render("progress", [green, dark], 10, 0, progress=0.35)
+    assert bar[:3] == [green] * 3 and bar[4:] == [dark] * 6  # LEDs 1-3 lit, 4 fading in, the rest to go
+    assert bar[3] not in (green, dark)
+
+
+def test_progress_bar_eases_holds_and_previews():
+    from walloftext.hw.neopixel import NeoPixelController, Strip
+    now = [100.0]
+    cfg = {"brightness": 100, "events": {"printing": {"effect": "progress", "colors": ["#00ff00", "#000000"]},
+                                          "idle": {"effect": "off", "colors": []}}}
+    state = ["printing"]
+    neo = NeoPixelController([Strip(10, 10)], lambda: cfg, clock=lambda: now[0])
+    neo.on_event("printer", {"state": "printing"}, lambda: state[0])
+    neo.on_event("progress", {"progress": 50}, lambda: state[0])
+    neo.frame()
+    for _ in range(60):  # ~2 s of frames: the bar catches up with the print
+        now[0] += 1 / 30
+        frames, _ = neo.frame()
+    assert frames[0][:5] == [(0, 255, 0)] * 5 and frames[0][6:] == [(0, 0, 0)] * 4
+    state[0] = "idle"
+    neo.on_event("printer", {"state": "ready"}, lambda: state[0])
+    now[0] += 0.5
+    for _ in range(30):
+        now[0] += 1 / 30
+        frames, _ = neo.frame()
+    assert neo.current()[0] == "printing" and frames[0] == [(0, 255, 0)] * 10  # done: full for a moment
+    now[0] += 3
+    assert neo.current()[0] == "idle"
+    neo.try_event("printing", 6)  # Try: the bar fills on its own over the preview
+    now[0] += 2.4
+    frames, _ = neo.frame()
+    assert frames[0][:4] == [(0, 255, 0)] * 4 and frames[0][-1] == (0, 0, 0)
+
+
+def test_second_button(client):
+    assert client.get("/api/hw").json()["button2"]["on"] is False  # off until added
+    client.patch("/api/settings", json={"button2": {"enabled": True, "pin": 17}})  # clashes with button 1
+    st = client.get("/api/hw").json()
+    assert not st["button2"]["on"] and "already used by the button" in st["button2"]["error"]
+    client.patch("/api/settings", json={"button2": {"pin": 27, "single": "none"}})
+    assert client.get("/api/hw").json()["button2"]["on"]
+    assert client.post("/api/dev/button", json={"gesture": "single", "button": 2}).status_code == 200
+    assert client.post("/api/dev/button", json={"gesture": "single", "button": 3}).status_code == 422

@@ -15,7 +15,7 @@ AXE = (Path(__file__).resolve().parents[2] / "frontend/node_modules/axe-core/axe
 PAGES = ["/signin", "/setup", "/note", "/", "/create/draw", "/create/image", "/create/templates", "/create/list",
          "/schedules", "/history", "/settings", "/settings/printer", "/settings/paper", "/settings/fonts", "/settings/history",
          "/settings/weather", "/settings/google", "/settings/fortunes", "/settings/inbox", "/settings/guest", "/settings/email", "/settings/telegram",
-         "/settings/schedules", "/settings/time", "/settings/button", "/settings/light", "/settings/fan", "/settings/strip",
+         "/settings/schedules", "/settings/time", "/settings/button", "/settings/lights", "/settings/fan",
          "/settings/wifi", "/settings/access", "/settings/backup", "/settings/device", "/settings/display", "/schedules/new"]
 bad = 0
 with sync_playwright() as p:

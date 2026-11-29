@@ -31,7 +31,7 @@ Read next:
   - Paper-out is detected through `DLE EOT 4` (bits `0x60`).
   - Every print is rotated 180°, controlled in Settings › Printer.
   - It was unplugged for most of the late work, so the app showed it offline.
-- **Button and panel light:** set up in Settings › Hardware. Defaults are GPIO17 and GPIO18; each can be switched off or moved to another pin.
+- **Buttons and panel light:** set up in Settings › Hardware › Buttons and › Lights. Defaults are GPIO17 (button 1), GPIO27 (optional button 2, off until added) and GPIO18 (panel light); each can be switched off or moved to another pin.
 - **Auxiliary fan:** currently on **GPIO16**.
   - The pin is driven high, but the fan didn't spin. The likely cause is wiring: a GPIO pin can't power a fan, so it needs a MOSFET/NPN with a flyback diode, or a relay (often active-low, so turn on "Inverted output").
   - Control is either Speed (PWM) or On / off (no PWM).
@@ -62,6 +62,7 @@ Read next:
   - `templates_lists.py`: templates and the List
 - **Frontend** `frontend/`: Preact + TypeScript + Vite. `design-handoff/tokens.css` is the base stylesheet, with `src/styles.css` on top.
   - Settings pages are in `src/routes/settings/pages.tsx` (`SETTINGS_PAGES` sets groups and order) and `remote.tsx` (Email, Telegram connection).
+  - `src/components/controls.tsx`: Slider, NumberField, Select, TimeField, ColourWheel. Use these, not native range/number/select/time inputs.
   - `src/lib/crisp.ts` redraws every print preview at its exact on-screen pixel size, so previews stay sharp at any screen density.
 - **Framework-free pages** `setup-ui/`: Wi-Fi setup, Sign in, guest note `/note`.
 - **Deploy** `deploy/`:
@@ -84,7 +85,7 @@ Read next:
   - **What it prints:** Weather · Google Calendar & Tasks · Fortunes (CSV upload, no repeats within a round)
   - **Messages:** Waiting for your OK · Guest page · Email · Telegram (connection, people, print style, commands, templates)
   - **Time & schedules:** Schedules (missed-print policy incl. "print a note") · Date & time (NTP or set by hand, time zone)
-  - **Hardware:** Button · Panel light · Fan · LED strip (effects per status, colour editor, colour-order test)
+  - **Hardware:** Buttons (1 and an optional 2) · Lights (panel light and/or LED strip: effects per status, colour wheel editor, colour-order test) · Fan
   - **System:** Wi-Fi · Passwords & access · Backup (incl. USB) · Device (status, scheduled restart, power) · Display
 - **Google:**
   - Your own Cloud project with a "Desktop app" client. The user's project is **Internal** (Workspace).
@@ -107,7 +108,7 @@ Read next:
 On the Pi, in `~/Wall_of_text`:
 
 ```bash
-cd backend && ../.venv/bin/python -m pytest -q          # 290 tests, ~70 s
+cd backend && ../.venv/bin/python -m pytest -q          # 293 tests, ~70 s
 cd frontend && PATH=$HOME/.local/node/bin:$PATH npm run build
 tools/smoke/run_server.sh &                              # mock backend on :8099 (fresh data each start; password root)
 .venv/bin/python tools/smoke/smoke.py && .venv/bin/python tools/smoke/a11y.py   # a11y must report 0 serious/critical
@@ -138,7 +139,7 @@ Gotchas:
 
 ## 7. Still open
 
-- **Hardware:** wire the fan through a transistor/MOSFET or relay and confirm with Test; confirm the strip colours; wire and test the button and panel light (30 s reset hold).
+- **Hardware:** wire the fan through a transistor/MOSFET or relay and confirm with Test; confirm the strip colours; wire and test the button(s) and panel light (30 s reset hold; button 2 if fitted); watch the print-progress bar on the strip during a real print.
   - The user keeps a hardware test checklist in Claude's memory. Leave it alone unless asked.
 - **Phone tests:** the setup network and captive portal; `walloftext.local` from Windows, iPhone and Android.
 - **Accounts:** confirm the Google sign-in, Gmail and Telegram with the real accounts; rotate the Telegram token.

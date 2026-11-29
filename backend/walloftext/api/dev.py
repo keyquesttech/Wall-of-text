@@ -10,6 +10,7 @@ router = APIRouter(prefix="/api/dev")
 
 class ButtonBody(BaseModel):
     gesture: str = Field(pattern="^(single|double|long|reset)$")
+    button: int = Field(default=1, ge=1, le=2)
 
 
 class NetStateBody(BaseModel):
@@ -21,7 +22,8 @@ class NetStateBody(BaseModel):
 
 @router.post("/button")
 async def button(body: ButtonBody, request: Request):
-    request.app.state.svc.hw.button.fire(body.gesture)
+    hw = request.app.state.svc.hw
+    (hw.button2 if body.button == 2 else hw.button).fire(body.gesture)
     return {"ok": True}
 
 

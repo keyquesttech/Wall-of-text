@@ -13,7 +13,7 @@ export function Settings() {
   const { params } = useRoute();
   // Calendars and Google Tasks used to be separate pages; both live on the Google page now.
   // pages that moved: Calendars and Tasks → Google; Remote messages → Email (Telegram has its own page)
-  const moved: Record<string, string> = { calendars: "google", tasks: "google", remote: "email" };
+  const moved: Record<string, string> = { calendars: "google", tasks: "google", remote: "email", light: "lights", strip: "lights" };
   const page = moved[params.page ?? ""] ?? (params.page || "");
   const P = SETTINGS_PAGES.find((p) => p.id === page);
   if (P) return <P.Component />;

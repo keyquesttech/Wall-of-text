@@ -11,6 +11,7 @@ import {
 } from "../components/icons";
 import { StatusPill } from "../components/printer";
 import { Banner, Seg, Sheet, timeAgo, toast, Toggle, Topbar } from "../components/ui";
+import { NumberField, TimeWheel } from "../components/controls";
 import { googleState, loadGoogle } from "./settings/pages";
 
 export interface Section { type: string; [k: string]: any }
@@ -188,34 +189,7 @@ function Card({ s, names, onToggle, onOpen }: { s: Schedule; names: Record<strin
 }
 
 // ------------------------------------------------------------------- pickers --
-/** Wheel time picker in 5-minute steps (HANDOFF 6). Arrow keys and the mouse wheel work too. */
-export function TimeWheel(props: { value: string; onChange: (v: string) => void }) {
-  const [h, m] = props.value.split(":").map(Number);
-  const set = (hh: number, mm: number) => props.onChange(`${String((hh + 24) % 24).padStart(2, "0")}:${String((mm + 60) % 60).padStart(2, "0")}`);
-  const col = (val: number, max: number, step: number, apply: (v: number) => void, label: string) => {
-    const vals = [-2, -1, 0, 1, 2].map((k) => (val + k * step + max * 10) % max);
-    return (
-      <div class="wcol" role="spinbutton" tabIndex={0} aria-label={label} aria-valuenow={val} aria-valuemin={0} aria-valuemax={max - step}
-        onKeyDown={(e) => { if (e.key === "ArrowUp") { apply(val - step); e.preventDefault(); } if (e.key === "ArrowDown") { apply(val + step); e.preventDefault(); } }}
-        onWheel={(e) => { e.preventDefault(); apply(val + (e.deltaY > 0 ? step : -step)); }}>
-        {vals.map((v, k) => (
-          <button type="button" tabIndex={-1} aria-hidden="true" class="" onClick={() => apply(v)}>
-            <span class={k === 2 ? "cur" : k === 0 || k === 4 ? "far" : ""}>{String(v).padStart(2, "0")}</span>
-          </button>
-        ))}
-      </div>
-    );
-  };
-  const mm5 = Math.round(m / 5) * 5 % 60;
-  return (
-    <div class="wheel" aria-label={`Time ${props.value}`}>
-      <div class="glass band" />
-      {col(h, 24, 1, (v) => set(v, mm5), "Hour")}
-      <span class="colon">:</span>
-      {col(mm5, 60, 5, (v) => set(h, v), "Minutes")}
-    </div>
-  );
-}
+export { TimeWheel };
 
 export function DayChips(props: { days: number[]; onChange: (d: number[]) => void }) {
   return (
@@ -517,8 +491,9 @@ function Routine(props: { id: string; meta: ListResp | null; onDone: () => void 
                 <div class="lrow">
                   <span class="grow">{label}{on && val !== undefined ? "" : ""}</span>
                   {on && def !== undefined && (
-                    <input class="input" type="number" style="width:84px;min-height:40px" aria-label={`${label} value`} value={val}
-                      onInput={(e) => set({ conditions: s.conditions.map((c) => (c.type === type ? { ...c, value: Number((e.target as HTMLInputElement).value) } : c)) })} />
+                    <NumberField compact label={`${label} value`} value={Number(val)} min={type === "rain_above" ? 0 : -30} max={type === "rain_above" ? 100 : 45}
+                      step={type === "rain_above" ? 5 : 1} unit={type === "rain_above" ? "%" : "°"}
+                      onChange={(v) => set({ conditions: s.conditions.map((c) => (c.type === type ? { ...c, value: v } : c)) })} />
                   )}
                   <Toggle pink label={label} checked={on} onChange={(v) => set({ conditions: v ? [...s.conditions, { type, ...(def !== undefined ? { value: def } : {}) }] : s.conditions.filter((c) => c.type !== type) })} />
                 </div>

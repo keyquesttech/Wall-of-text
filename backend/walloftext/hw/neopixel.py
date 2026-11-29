@@ -126,15 +126,23 @@ def render(effect: str, colors: list[tuple[int, int, int]], n: int, t: float,
         cols = colors[:1] + colors[2:] if len(colors) > 2 else [c0]
         return [rng.choice(cols) if rng.random() < 0.08 else base for _ in range(n)]
     if effect == "progress":
-        lit = progress * n
+        # A status bar: LED 1 lights first and the bar grows to the last LED as the print comes out.
+        # The LED at the front of the bar fades in, so the bar moves smoothly rather than in jumps,
+        # and glows a little brighter than the rest so you can see where it is.
+        lit = max(0.0, min(1.0, progress)) * n
+        full = int(lit)
+        head_glow = 0.75 + 0.25 * (0.5 + 0.5 * math.sin(2 * math.pi * t * 1.5))
         out = []
         for i in range(n):
-            if i + 1 <= lit:
+            if i < full:
                 out.append(c0)
-            elif i < lit:
-                out.append(_scale(c0, lit - i))
+            elif i == full and lit < n:
+                frac = lit - full
+                # blend from the "to go" colour to the "done" colour, with a gentle pulse
+                k = max(frac, 0.35 * head_glow) if lit > 0 else 0.0
+                out.append(tuple(int(c1[j] + (c0[j] - c1[j]) * k) for j in range(3)))
             else:
-                out.append(_scale(c1, 0.3))
+                out.append(c1)
         return out
     return [off] * n
 
@@ -191,8 +199,12 @@ class NeoPixelController:
                  clock: Callable[[], float] = time.monotonic):
         self.strips, self.cfg, self.quiet, self.clock = strips, cfg, quiet, clock
         self.event = "idle"
-        self.progress = 0.0
+        self.progress = 0.0  # print progress 0-1, from the print worker
+        self.shown = 0.0  # what the bar shows: eases towards `progress` so it fills smoothly
+        self._last_t: float | None = None
+        self.done_until = 0.0  # after a print: keep the full bar on for a moment
         self.preview: tuple[str, float] | None = None  # (event, until): the settings page's Try button
+        self.preview_from = 0.0
         self.test_color: tuple[tuple[int, int, int], float] | None = None  # (rgb, until): colour-order test
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -209,6 +221,8 @@ class NeoPixelController:
 
     def current(self) -> tuple[str, dict]:
         ev = self.event
+        if ev == "idle" and self.clock() < self.done_until:
+            ev = "printing"  # the finished bar stays full for a moment
         if self.preview and self.clock() < self.preview[1]:
             ev = self.preview[0]
         c = self.cfg()
@@ -229,12 +243,29 @@ class NeoPixelController:
             bright *= max(0, min(100, int(c.get("quiet_brightness", 10)))) / 100
         colors = [hex_rgb(x) for x in (e.get("colors") or ["#ffffff"])][:3]
         scfg = c.get("strips") or []
+        prog = self._progress_at(t, previewing)
         out = []
         for i, s in enumerate(self.strips):
-            px = render(e.get("effect", "off"), colors, s.count, t, float(c.get("speed", 50)), self.progress, seed=i)
+            px = render(e.get("effect", "off"), colors, s.count, t, float(c.get("speed", 50)), prog, seed=i)
             reverse = bool(scfg[i].get("reverse")) if i < len(scfg) else False
             out.append(px[::-1] if reverse else px)
         return out, bright
+
+    def _progress_at(self, t: float, previewing: bool) -> float:
+        """The bar's fill (0-1). Try fills it over the preview; a real print eases towards its progress."""
+        if previewing and self.preview and self.preview[0] == "printing":
+            span = max(0.5, (self.preview[1] - self.preview_from) * 0.8)
+            return max(0.0, min(1.0, (t - self.preview_from) / span))
+        target = 1.0 if t < self.done_until and self.event == "idle" else self.progress
+        dt = 0.0 if self._last_t is None else max(0.0, t - self._last_t)
+        self._last_t = t
+        if target < self.shown:
+            self.shown = target  # a new print starts from LED 1
+        else:
+            self.shown += (target - self.shown) * min(1.0, dt * 8)
+            if target - self.shown < 0.002:
+                self.shown = target
+        return self.shown
 
     def tick(self) -> None:
         frames, k = self.frame()
@@ -250,11 +281,14 @@ class NeoPixelController:
         if name == "progress":
             self.progress = max(0.0, min(1.0, float(data.get("progress", 0)) / 100))
         elif name == "printer" and data.get("state") != "printing":
+            if self.event == "printing" and self.progress > 0 and data.get("state") == "ready":
+                self.done_until = self.clock() + 2.0  # finished: show the full bar briefly
             self.progress = 0.0
         self.event = led_event()
 
     def try_event(self, event: str, seconds: float = 6) -> None:
-        self.preview = (event, self.clock() + seconds)
+        self.preview_from = self.clock()
+        self.preview = (event, self.preview_from + seconds)
 
     def show_color(self, rgb: tuple[int, int, int] | None, seconds: float = 30) -> None:
         self.test_color = (rgb, self.clock() + seconds) if rgb else None

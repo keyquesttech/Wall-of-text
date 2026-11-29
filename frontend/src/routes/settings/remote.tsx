@@ -4,6 +4,7 @@ import { get, send } from "../../lib/api";
 import { IconPlus, IconTrash } from "../../components/icons";
 import { Banner, Seg, Sheet, timeAgo, toast, Toggle, Topbar } from "../../components/ui";
 import { useBack } from "../Settings";
+import { SelectEl } from "../../components/controls";
 
 interface Channel {
   id: string; label: string; enabled: boolean; configured: boolean;
@@ -121,9 +122,9 @@ function SenderSheet(props: { sender: Sender | null; channel?: "email" | "telegr
       <div class="stack">
         {ids.map((i, k) => (
           <div class="row">
-            <select class="input" style="width:130px" value={i.channel} aria-label="Channel" onChange={(e) => setIds(ids.map((x, j) => (j === k ? { ...x, channel: (e.target as HTMLSelectElement).value } : x)))}>
+            <SelectEl class="input" style="width:130px" value={i.channel} aria-label="Channel" onChange={(e) => setIds(ids.map((x, j) => (j === k ? { ...x, channel: (e.target as HTMLSelectElement).value } : x)))}>
               <option value="email">Email</option><option value="telegram">Telegram ID</option>
-            </select>
+            </SelectEl>
             <input class="input grow" value={i.value} aria-label="Address or ID" placeholder={i.channel === "email" ? "name@example.com" : "Use Add someone on the Telegram page"}
               onInput={(e) => setIds(ids.map((x, j) => (j === k ? { ...x, value: (e.target as HTMLInputElement).value } : x)))} />
             <button class="icon-btn" aria-label="Remove" onClick={() => setIds(ids.filter((_, j) => j !== k))}><IconTrash /></button>

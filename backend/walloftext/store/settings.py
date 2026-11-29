@@ -26,6 +26,8 @@ DEFAULTS: dict[str, Any] = {
     "google": {"calendars": [], "task_lists": []},  # calendars: [{id, name}], task_lists: [id]
     # GPIO numbers are BCM (GPIO17 = header pin 11). Each device can be switched off.
     "button": {"enabled": True, "pin": 17, "single": "reprint_last", "double": "weather_now", "long": "agenda_today"},
+    # Optional second panel button: same gestures, its own actions. The 30 s Wi-Fi reset is button 1 only.
+    "button2": {"enabled": False, "pin": 27, "single": "random_fortune", "double": "none", "long": "none"},
     "led": {"enabled": True, "pin": 18, "brightness": 60,
             "patterns": {"idle": "off", "printing": "blink", "message_waiting": "slow_pulse",
                          "paper_out": "solid", "error": "blink"}},

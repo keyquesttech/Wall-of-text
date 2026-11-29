@@ -5,6 +5,7 @@ import type { Doc } from "../../lib/api";
 import { IconCamera, IconImage } from "../../components/icons";
 import { usePreview } from "../../components/printer";
 import { Banner } from "../../components/ui";
+import { Slider } from "../../components/controls";
 import { ActionRow, SideButtons, Split, Toolbar, type View } from "../Create";
 
 async function shrink(file: File, max = 1100): Promise<string> {
@@ -71,11 +72,9 @@ export function ImageMode(props: { view: View; wide: boolean }) {
             {pv ? <img class="print-img" src={pv.url} alt="Your photo as it will print" style={{ display: "block", width: "100%", opacity: loading ? 0.6 : 1 }} />
               : <div class="shim" style="height:200px" />}
             <div class="r-s r-c" style="margin-top:8px;font-family:VT323,monospace">{style === "photo" ? "PHOTO DITHER" : style === "sharp" ? "SHARP" : "HALFTONE"} · 384 DOTS</div>
-            <div style="display:flex;flex-direction:column;gap:2px;margin-top:10px;font-size:12px;color:#3A3C40">
-              <label for="br" style="font-weight:600">Brightness</label>
-              <input id="br" type="range" min={0.5} max={1.8} step={0.05} value={brightness} style="accent-color:#121315" onChange={(e) => setBrightness(Number((e.target as HTMLInputElement).value))} />
-              <label for="ct" style="font-weight:600">Contrast</label>
-              <input id="ct" type="range" min={0.5} max={2} step={0.05} value={contrast} style="accent-color:#121315" onChange={(e) => setContrast(Number((e.target as HTMLInputElement).value))} />
+            <div class="paperctl" style="display:flex;flex-direction:column;gap:2px;margin-top:10px;font-size:12px;color:#3A3C40">
+              <Slider id="br" label="Brightness" tone="ink" min={0.5} max={1.8} step={0.05} value={brightness} format={(v) => `${Math.round(v * 100)}%`} onChange={setBrightness} />
+              <Slider id="ct" label="Contrast" tone="ink" min={0.5} max={2} step={0.05} value={contrast} format={(v) => `${Math.round(v * 100)}%`} onChange={setContrast} />
             </div>
           </>
         )}

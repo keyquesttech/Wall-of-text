@@ -9,6 +9,7 @@ import { IconBulb, IconCalendar, IconClock, IconCloud, IconDevice, IconEye, Icon
 import { Banner, Chevron, Seg, Sheet, timeAgo, toast, Toggle, ToggleRow, Topbar } from "../../components/ui";
 import { AccessPage, useBack, WifiPage } from "../Settings";
 import { EmailPage, TelegramConnection, TelegramRemove } from "./remote";
+import { ColourWheel, hsvToRgb, NumberField, rgbToHsv, SelectEl, Slider, TimeField } from "../../components/controls";
 
 export interface SettingsPage {
   id: string;
@@ -37,10 +38,8 @@ function PrinterPage() {
     <>
       <Topbar title="Printer" back={back} />
       <div class="glass card">
-        <label class="field-label" for="dark" style="margin-top:0">Print darkness</label>
-        <input id="dark" type="range" min={40} max={200} step={10} value={p.darkness}
-          onChange={(e) => patch({ printer: { darkness: Number((e.target as HTMLInputElement).value) } })} />
-        <div class="row dim tiny" style="justify-content:space-between"><span>Lighter, fewer jams</span><span>Darker</span></div>
+        <Slider id="dark" label="Print darkness" min={40} max={200} step={10} value={p.darkness} ends={["Lighter, fewer jams", "Darker"]}
+          onChange={(v) => patch({ printer: { darkness: v } })} />
         <label class="field-label">Speed</label>
         <Seg label="Speed" value={p.speed} onChange={(v) => patch({ printer: { speed: v } })}
           options={[{ value: "slow", label: "Careful" }, { value: "normal", label: "Normal" }, { value: "fast", label: "Fast" }]} />
@@ -76,9 +75,8 @@ function PaperPage() {
           <span class="meta">About {printer.value?.paper_percent ?? 100}%{printer.value?.paper_left_m != null ? ` · ${printer.value.paper_left_m} m` : ""}</span></div>
         <div class="lrow">
           <div class="grow"><div class="title">Roll length</div><div class="sub" style="white-space:normal">Printed on the roll's box, often 10, 15 or 30 m.</div></div>
-          <input type="number" class="input" style="width:96px" min={1} max={100} step={0.5} value={p.roll_length_m ?? 10} aria-label="Roll length in metres"
-            onChange={(e) => { const v = Number((e.target as HTMLInputElement).value); if (v >= 1 && v <= 100) patch({ printer: { roll_length_m: v } }).then(() => api.queue().then((q) => (printer.value = q.printer))); }} />
-          <span class="dim">m</span>
+          <NumberField label="Roll length in metres" min={1} max={100} step={0.5} decimals unit="m" value={p.roll_length_m ?? 10}
+            onChange={(v) => patch({ printer: { roll_length_m: v } }).then(() => api.queue().then((q) => (printer.value = q.printer)))} />
         </div>
         <button class="lrow" onClick={() => api.newRoll().then((x) => { printer.value = x; toast("Paper counter reset"); })}>I loaded a new roll</button>
       </div>
@@ -186,7 +184,7 @@ const pinLabel = (g: number) => `GPIO${g} · pin ${HEADER[g] ?? "?"}`;
 
 interface HwStatus {
   real: boolean; spi: string[]; temperature_c: number | null; problems: Record<string, string>;
-  button: { on: boolean; error?: string }; led: { on: boolean; error?: string };
+  button: { on: boolean; error?: string }; button2?: { on: boolean; error?: string }; led: { on: boolean; error?: string };
   fan: { on: boolean; error?: string; speed?: number; temperature_c?: number | null; testing?: boolean; pwm?: boolean; output?: string };
   neopixel: { on: boolean; error?: string; strip_errors: Record<string, string>; live: { event: string; progress: number; frames: string[][] } | null };
 }
@@ -202,20 +200,21 @@ function useHw(fast = false): [HwStatus | null, () => void] {
 function PinSelect(props: { id: string; value: number; onChange: (v: number) => void; used: Record<number, string>; label: string; pins?: number[] }) {
   const pins = props.pins ?? Array.from({ length: 26 }, (_, i) => i + 2);
   return (
-    <select id={props.id} class="input" style="flex:1;min-width:0;max-width:240px;margin-left:auto" aria-label={props.label} value={String(props.value)}
+    <SelectEl id={props.id} class="input" style="flex:1;min-width:0;max-width:240px;margin-left:auto" aria-label={props.label} value={String(props.value)}
       onChange={(e) => props.onChange(Number((e.target as HTMLSelectElement).value))}>
       {pins.map((g) => {
         const note = g !== props.value && props.used[g] ? ` (${props.used[g]})` : RESERVED_PINS[g] ? ` (${RESERVED_PINS[g]})` : "";
         return <option value={String(g)}>{pinLabel(g)}{note}</option>;
       })}
-    </select>
+    </SelectEl>
   );
 }
 
 /** Which device holds each pin, from the settings (mirrors backend hw/pins.py claims). */
 function usedPins(s: any, except: string): Record<number, string> {
   const u: Record<number, string> = {};
-  if (except !== "button" && s.button?.enabled !== false) u[s.button?.pin ?? 17] = "button";
+  if (except !== "button" && s.button?.enabled !== false) u[s.button?.pin ?? 17] = "button 1";
+  if (except !== "button2" && s.button2?.enabled) u[s.button2?.pin ?? 27] = "button 2";
   if (except !== "led" && s.led?.enabled !== false) u[s.led?.pin ?? 18] = "light";
   if (except !== "fan" && s.fan?.enabled) u[s.fan.pin] = "fan";
   if (except !== "neopixel" && s.neopixel?.enabled) {
@@ -236,88 +235,61 @@ function ButtonPage() {
   const [hw] = useHw();
   if (!s) return null;
   const on = s.button.enabled !== false;
+  const b2 = s.button2 ?? { enabled: false, pin: 27, single: "none", double: "none", long: "none" };
+  const gestures = (key: "button" | "button2", b: any, name: string) => (
+    <div class="glass grp">
+      {(["single", "double", "long"] as const).map((g) => (
+        <div class="lrow">
+          <span style="flex:none">{g === "single" ? "Press" : g === "double" ? "Double press" : "Long press"}</span>
+          <SelectEl class="input" style="flex:1;min-width:0;max-width:260px;margin-left:auto" aria-label={`${name}: ${g} press action`} value={b[g]}
+            onChange={(e) => patch({ [key]: { [g]: e.target.value } })}>
+            {actions.map((a) => <option value={a.id}>{a.label}</option>)}
+          </SelectEl>
+        </div>
+      ))}
+      {key === "button" && <div class="lrow"><span class="grow">Hold for 30 seconds</span><span class="meta">Reset Wi-Fi (fixed)</span></div>}
+    </div>
+  );
   return (
     <>
-      <Topbar title="Button" back={back} />
+      <Topbar title="Buttons" back={back} />
       <HwError msg={hw?.button.error} />
+      <h2 class="section">Button 1</h2>
       <div class="glass grp">
-        <ToggleRow label="Use the button" sub="Switch off if no button is wired, or to stop presses doing anything." checked={on}
+        <ToggleRow label="Use button 1" sub="Switch off if no button is wired, or to stop presses doing anything." checked={on}
           onChange={(v) => patch({ button: { enabled: v } })} />
         {on && (
           <div class="lrow"><label for="bpin" style="flex:none">Connected to</label>
-            <PinSelect id="bpin" label="Button GPIO pin" value={s.button.pin ?? 17} used={usedPins(s, "button")} onChange={(v) => patch({ button: { pin: v } })} />
+            <PinSelect id="bpin" label="Button 1 GPIO pin" value={s.button.pin ?? 17} used={usedPins(s, "button")} onChange={(v) => patch({ button: { pin: v } })} />
           </div>
         )}
       </div>
       {on && (
         <>
-          <p class="dim tiny" style="margin:8px 6px">Wire the button between that pin and a ground pin (GND). No resistor needed: the Pi's own pull-up is used.</p>
-          <h2 class="section">What a press does</h2>
-          <div class="glass grp">
-            {(["single", "double", "long"] as const).map((g) => (
-              <div class="lrow">
-                <span style="flex:none">{g === "single" ? "Press" : g === "double" ? "Double press" : "Long press"}</span>
-                <select class="input" style="flex:1;min-width:0;max-width:260px;margin-left:auto;text-overflow:ellipsis" aria-label={`${g} press action`} value={s.button[g]}
-                  onChange={(e) => patch({ button: { [g]: (e.target as HTMLSelectElement).value } })}>
-                  {actions.map((a) => <option value={a.id}>{a.label}</option>)}
-                </select>
-              </div>
-            ))}
-            <div class="lrow"><span class="grow">Hold for 30 seconds</span><span class="meta">Reset Wi-Fi (fixed)</span></div>
-          </div>
-          <p class="dim tiny" style="margin:8px 6px">Holding the button for 30 seconds always starts Wi-Fi setup again: the light blinks three times, then let go.</p>
+          <span class="sect">What a press does</span>
+          {gestures("button", s.button, "Button 1")}
+          <p class="dim tiny" style="margin:8px 6px">Holding button 1 for 30 seconds always starts Wi-Fi setup again: the light blinks three times, then let go.</p>
         </>
       )}
-    </>
-  );
-}
 
-// ------------------------------------------------------------ Panel light --
-function LightPage() {
-  const back = useBack();
-  const [s, patch] = useSettings();
-  const [hw] = useHw();
-  if (!s) return null;
-  const led = s.led;
-  const on = led.enabled !== false;
-  const events: [string, string][] = [["idle", "Idle"], ["printing", "Printing"], ["message_waiting", "New message waiting"], ["paper_out", "Paper out"], ["error", "Error"]];
-  return (
-    <>
-      <Topbar title="Panel light" back={back} />
-      <HwError msg={hw?.led.error} />
-      <div class="glass grp">
-        <ToggleRow label="Use the panel light" sub="A single LED that shows what the printer is doing." checked={on}
-          onChange={(v) => patch({ led: { enabled: v } })} />
-        {on && (
-          <div class="lrow"><label for="lpin" style="flex:none">Connected to</label>
-            <PinSelect id="lpin" label="Light GPIO pin" value={led.pin ?? 18} used={usedPins(s, "led")} onChange={(v) => patch({ led: { pin: v } })} />
-          </div>
-        )}
-      </div>
-      {on && (
+      <h2 class="section">Button 2</h2>
+      <HwError msg={hw?.button2?.error} />
+      {!b2.enabled ? (
+        <button class="add-row" onClick={() => patch({ button2: { enabled: true } })}><IconPlus class="i" width={18} />Add a second button</button>
+      ) : (
         <>
-          <p class="dim tiny" style="margin:8px 6px">Wire the LED's long leg to that pin through a resistor (about 330 Ω), and its short leg to GND.</p>
-          <h2 class="section">Look</h2>
-          <div class="glass card">
-            <label class="field-label" for="bright" style="margin-top:0">Brightness</label>
-            <input id="bright" type="range" min={0} max={100} step={5} value={led.brightness}
-              onChange={(e) => patch({ led: { brightness: Number((e.target as HTMLInputElement).value) } })} />
-          </div>
-          <h2 class="section">What it shows</h2>
           <div class="glass grp">
-            {events.map(([k, label]) => (
-              <div class="lrow">
-                <span class="grow">{label}</span>
-                <select class="input" style="width:auto" aria-label={`Light when ${label}`} value={led.patterns[k]}
-                  onChange={(e) => patch({ led: { patterns: { [k]: (e.target as HTMLSelectElement).value } } })}>
-                  <option value="off">Off</option><option value="solid">Solid</option><option value="slow_pulse">Slow pulse</option><option value="blink">Blink</option>
-                </select>
-              </div>
-            ))}
+            <div class="lrow"><span class="grow">A second button with its own actions.</span>
+              <button class="ib" aria-label="Remove button 2" onClick={() => patch({ button2: { enabled: false } })}><IconTrash class="i" /></button></div>
+            <div class="lrow"><label for="b2pin" style="flex:none">Connected to</label>
+              <PinSelect id="b2pin" label="Button 2 GPIO pin" value={b2.pin ?? 27} used={usedPins(s, "button2")} onChange={(v) => patch({ button2: { pin: v } })} />
+            </div>
           </div>
-          <p class="dim tiny" style="margin:8px 6px">In Wi-Fi setup mode the light always pulses slowly.</p>
+          <span class="sect">What a press does</span>
+          {gestures("button2", b2, "Button 2")}
         </>
       )}
+      <p class="dim tiny" style="margin:8px 6px">Wire each button between its pin and a ground pin (GND). No resistor needed: the Pi's own pull-up is used.</p>
     </>
   );
 }
@@ -329,10 +301,6 @@ function FanPage() {
   const [hw, reload] = useHw();
   if (!s) return null;
   const f = s.fan;
-  const num = (k: string, min: number, max: number) => (e: Event) => {
-    const v = Number((e.target as HTMLInputElement).value);
-    if (v >= min && v <= max) patch({ fan: { [k]: v } });
-  };
   return (
     <>
       <Topbar title="Fan" back={back} />
@@ -379,27 +347,27 @@ function FanPage() {
             {f.mode === "temperature" && (
               <>
                 <div class="lrow"><label for="fst" class="grow">Starts at</label>
-                  <input id="fst" type="number" class="input" style="width:90px" min={30} max={80} value={f.start_temp} onChange={num("start_temp", 30, 80)} /><span class="dim">°C</span></div>
+                  <NumberField id="fst" label="Fan starts at, °C" min={30} max={80} unit="°C" value={f.start_temp} onChange={(v) => patch({ fan: { start_temp: v } })} /></div>
                 {(f.control ?? "pwm") === "pwm" && <div class="lrow"><label for="fft" class="grow">Full speed at</label>
-                  <input id="fft" type="number" class="input" style="width:90px" min={f.start_temp + 1} max={85} value={f.full_temp} onChange={num("full_temp", f.start_temp + 1, 85)} /><span class="dim">°C</span></div>}
+                  <NumberField id="fft" label="Fan full speed at, °C" min={f.start_temp + 1} max={85} unit="°C" value={f.full_temp} onChange={(v) => patch({ fan: { full_temp: v } })} /></div>}
               </>
             )}
             {(f.control ?? "pwm") === "pwm" && <><div class="lrow col">
-              <label for="fmin" class="row" style="justify-content:space-between"><span>Minimum speed</span><span class="num">{f.min_speed}%</span></label>
-              <input id="fmin" type="range" min={0} max={100} step={5} value={f.min_speed} onChange={num("min_speed", 0, Math.min(100, f.max_speed))} />
+              <Slider id="fmin" label="Minimum speed" min={0} max={100} step={5} value={f.min_speed} format={(v) => `${v}%`}
+                onChange={(v) => patch({ fan: { min_speed: Math.min(v, f.max_speed) } })} />
               <span class="cap">The slowest it reliably spins. A stopped fan gets a short full-power kick first.</span>
             </div>
             <div class="lrow col">
-              <label for="fmax" class="row" style="justify-content:space-between"><span>Maximum speed</span><span class="num">{f.max_speed}%</span></label>
-              <input id="fmax" type="range" min={10} max={100} step={5} value={f.max_speed} onChange={num("max_speed", Math.max(10, f.min_speed), 100)} />
+              <Slider id="fmax" label="Maximum speed" min={10} max={100} step={5} value={f.max_speed} format={(v) => `${v}%`}
+                onChange={(v) => patch({ fan: { max_speed: Math.max(v, f.min_speed) } })} />
             </div></>}
           </div>
           <h2 class="section">Wiring details</h2>
           <div class="glass grp">
             {(f.control ?? "pwm") === "pwm" && <div class="lrow"><label for="ffreq" class="grow">PWM frequency</label>
-              <select id="ffreq" class="input" style="width:auto" value={String(f.frequency)} onChange={(e) => patch({ fan: { frequency: Number((e.target as HTMLSelectElement).value) } })}>
+              <SelectEl id="ffreq" class="input" style="width:auto" value={String(f.frequency)} onChange={(e) => patch({ fan: { frequency: Number((e.target as HTMLSelectElement).value) } })}>
                 {[100, 500, 1000, 5000, 10000].map((v) => <option value={String(v)}>{v >= 1000 ? `${v / 1000} kHz` : `${v} Hz`}</option>)}
-              </select></div>}
+              </SelectEl></div>}
             <ToggleRow label="Inverted output" sub="Turn on if the fan runs when it should be off: many relay modules, and PNP or P-channel boards, switch on when the pin is low." checked={!!f.invert}
               onChange={(v) => patch({ fan: { invert: v } })} />
           </div>
@@ -435,53 +403,78 @@ const fromHex = (h: string): [number, number, number] | null => {
 function ColourSheet(props: { title: string; value: string; onSave: (hex: string) => void; onClose: () => void }) {
   const [rgb, setRgb] = useState<[number, number, number]>(fromHex(props.value) ?? [255, 255, 255]);
   const [hexText, setHexText] = useState(props.value.toUpperCase());
+  const [mode, setMode] = useState<"wheel" | "rgb">("wheel");
   const [onStrip, setOnStrip] = useState(false);
   const hex = toHex(...rgb);
+  const lightStrip = useRef(0);
   const set = (next: [number, number, number], fromText = false) => {
     setRgb(next);
     if (!fromText) setHexText(toHex(...next));
-    if (onStrip) send("POST", "/api/hw/neopixel/color", { color: toHex(...next), seconds: 30 }).catch(() => {});
+    if (onStrip) { // at most ~8 updates a second while dragging
+      window.clearTimeout(lightStrip.current);
+      lightStrip.current = window.setTimeout(() => send("POST", "/api/hw/neopixel/color", { color: toHex(...next), seconds: 30 }).catch(() => {}), 120);
+    }
   };
-  const close = () => { if (onStrip) send("POST", "/api/hw/neopixel/color", { color: null }).catch(() => {}); props.onClose(); };
+  const stopStrip = () => { window.clearTimeout(lightStrip.current); if (onStrip) send("POST", "/api/hw/neopixel/color", { color: null }).catch(() => {}); };
+  const close = () => { stopStrip(); props.onClose(); };
   const hexOk = !!fromHex(hexText);
+  const [h0, s0, vv] = rgbToHsv(...rgb);
+  const hs = useRef<[number, number]>([h0, s0]); // black and greys have no hue: keep the last one
+  if (vv > 0.001 && s0 > 0.001) hs.current = [h0, s0];
+  const [hh, ss] = hs.current;
+  const name = PRESETS.find(([h]) => h === hex)?.[1];
   return (
     <Sheet open onClose={close} title="Colour" tint="tg">
-      <p class="cap" style="margin:-6px 4px 10px">{props.title}</p>
-      <div class="colourpreview" style={{ background: hex }} aria-hidden="true" />
+      <p class="cap" style="margin:-6px 4px 14px">{props.title}</p>
+      <div class="colhead">
+        <div class="colourpreview" style={{ background: hex, "--sw": hex === "#000000" ? "transparent" : `${hex}66` }} aria-hidden="true" />
+        <div class="grow">
+          <label for="chex" class="lbl">Hex code</label>
+          <input id="chex" class="input mono hexin" value={hexText} maxLength={7} spellcheck={false} autoCapitalize="characters" autoComplete="off"
+            aria-invalid={!hexOk} onInput={(e) => { const t = (e.target as HTMLInputElement).value.toUpperCase(); setHexText(t.startsWith("#") ? t : `#${t}`); const v = fromHex(t); if (v) set(v, true); }}
+            onBlur={() => setHexText(hex)} />
+        </div>
+        <span class="cap" style="align-self:flex-end;margin-bottom:12px">{name ?? ""}</span>
+      </div>
       <div class="presets" role="group" aria-label="Ready-made colours">
-        {PRESETS.map(([h, name]) => (
-          <button class={`preset ${h === hex ? "on" : ""}`} aria-label={name} aria-pressed={h === hex} title={name} onClick={() => set(fromHex(h)!)}>
+        {PRESETS.map(([h, n]) => (
+          <button class={`preset ${h === hex ? "on" : ""}`} aria-label={n} aria-pressed={h === hex} title={n} onClick={() => set(fromHex(h)!)}>
             <i style={{ background: h }} />
           </button>
         ))}
       </div>
-      <div class="glass grp">
-        <div class="lrow">
-          <label for="cwheel" class="grow">Colour wheel</label>
-          <input id="cwheel" type="color" class="wheelpick" value={hex.toLowerCase()} onInput={(e) => set(fromHex((e.target as HTMLInputElement).value)!)} />
-        </div>
-        <div class="lrow">
-          <label for="chex" class="grow">Hex code</label>
-          <input id="chex" class="input mono" style="width:130px" value={hexText} maxLength={7} spellcheck={false} autoCapitalize="characters"
-            aria-invalid={!hexOk} onInput={(e) => { const t = (e.target as HTMLInputElement).value; setHexText(t.startsWith("#") ? t : `#${t}`); const v = fromHex(t); if (v) set(v, true); }} />
-        </div>
-        {(["Red", "Green", "Blue"] as const).map((name, idx) => (
-          <div class="lrow col">
-            <div class="row" style="justify-content:space-between">
-              <label for={`c${name}`}>{name}</label>
-              <input id={`c${name}`} type="number" class="input num" style="width:86px;min-height:40px" min={0} max={255} inputMode="numeric" value={rgb[idx]}
-                onInput={(e) => { const v = Number((e.target as HTMLInputElement).value); if (v >= 0 && v <= 255) { const n = [...rgb] as [number, number, number]; n[idx] = v; set(n); } }} />
-            </div>
-            <input type="range" min={0} max={255} value={rgb[idx]} aria-label={`${name} amount`} class={`chan ${name.toLowerCase()}`}
-              onInput={(e) => { const n = [...rgb] as [number, number, number]; n[idx] = Number((e.target as HTMLInputElement).value); set(n); }} />
-          </div>
-        ))}
+      <div class="glass colcard">
+        <Seg label="How to pick" small value={mode} onChange={setMode}
+          options={[{ value: "wheel", label: "Colour wheel" }, { value: "rgb", label: "Red · Green · Blue" }]} />
+        <div style="height:6px" />
+        {mode === "wheel" ? (
+          <>
+            <ColourWheel rgb={rgb} onChange={(c) => set(c)} />
+            <Slider id="cval" label="Brightness" min={0} max={100} value={Math.round(vv * 100)} format={(v) => `${v}%`}
+              onInput={(v) => set(hsvToRgb(hh, ss, v / 100))} onChange={(v) => set(hsvToRgb(hh, ss, v / 100))} />
+          </>
+        ) : (
+          (["Red", "Green", "Blue"] as const).map((nm, idx) => {
+            const put = (v: number) => { const n = [...rgb] as [number, number, number]; n[idx] = v; set(n); };
+            return (
+              <div class="row" style="gap:12px;align-items:flex-end">
+                <div class="grow">
+                  <Slider id={`c${nm}`} label={nm} min={0} max={255} value={rgb[idx]} tone={idx === 0 ? "red" : idx === 1 ? "green" : "blue"}
+                    format={() => ""} onInput={put} onChange={put} />
+                </div>
+                <div style="margin-bottom:0"><NumberField compact label={`${nm} amount, 0 to 255`} min={0} max={255} value={rgb[idx]} onChange={put} /></div>
+              </div>
+            );
+          })
+        )}
+      </div>
+      <div class="glass grp" style="margin-top:12px">
         <ToggleRow label="Show on strip" sub="Light the real strip with this colour while you choose." checked={onStrip}
           onChange={(v) => { setOnStrip(v); send("POST", "/api/hw/neopixel/color", { color: v ? hex : null, seconds: 30 }).catch((e) => { toast(e.message); setOnStrip(false); }); }} />
       </div>
       <div class="row" style="margin-top:14px">
         <button class="btn grow" onClick={close}>Cancel</button>
-        <button class="btn-green grow" disabled={!hexOk} onClick={() => { if (onStrip) send("POST", "/api/hw/neopixel/color", { color: null }).catch(() => {}); props.onSave(hex); }}>Save</button>
+        <button class="btn-green grow" disabled={!hexOk} onClick={() => { stopStrip(); props.onSave(hex); }}>Save</button>
       </div>
     </Sheet>
   );
@@ -522,7 +515,10 @@ function ColourOrderTest() {
   );
 }
 
-function StripPage() {
+const LIGHT_EVENTS: [string, string][] = [["idle", "Idle"], ["printing", "Printing"], ["message_waiting", "New message waiting"], ["paper_out", "Paper out"], ["error", "Error"]];
+
+/** Panel light (one LED on a GPIO pin) and WS2812 strips on one page: switch on either or both. */
+function LightsPage() {
   const back = useBack();
   const [s, patch] = useSettings();
   const [editing, setEditing] = useState<{ ev: string; label: string; hint: string; i: number; k: number; cols: string[]; value: string } | null>(null);
@@ -534,17 +530,55 @@ function StripPage() {
   const setEvent = (ev: string, p: any) => patch({ neopixel: { events: { [ev]: { ...n.events[ev], ...p } } } });
   const live = hw?.neopixel.live;
   const noSpi = hw?.real && n.enabled && !hw.spi.length;
+  const led = s.led;
+  const ledOn = led.enabled !== false;
   return (
     <>
-      <Topbar title="LED strip" back={back} />
-      <HwError msg={hw?.neopixel.error} />
-      {noSpi && <Banner>SPI is switched off on the Pi. On the Pi, run <span class="mono">sudo bash deploy/enable_spi.sh</span> (add <span class="mono">--two</span> for a second strip), then restart it.</Banner>}
+      <Topbar title="Lights" back={back} />
+      <p class="cap" style="margin:0 6px">Choose the lights you have wired. Both can run together and show the same printer status.</p>
       <div class="glass grp">
-        <ToggleRow label="Use WS2812 LED strips" sub="NeoPixel-style strips that show what the printer is doing." checked={!!n.enabled}
+        <ToggleRow label="Panel light" sub="A single LED on a GPIO pin." checked={ledOn} icon={<span class={`ico ${ledOn ? "g" : ""}`}><IconBulb /></span>}
+          onChange={(v) => patch({ led: { enabled: v } })} />
+        <ToggleRow label="LED strip" sub="WS2812 (NeoPixel-style) strips, in colour." checked={!!n.enabled} icon={<span class={`ico ${n.enabled ? "g" : ""}`}><IconStrip /></span>}
           onChange={(v) => patch({ neopixel: { enabled: v } })} />
       </div>
+      {!ledOn && !n.enabled && <p class="dim tiny" style="margin:8px 6px">No lights in use. Switch one on above to set it up.</p>}
+
+      {ledOn && (
+        <>
+          <h2 class="section">Panel light</h2>
+          <HwError msg={hw?.led.error} />
+          <div class="glass grp">
+            <div class="lrow"><label for="lpin" style="flex:none">Connected to</label>
+              <PinSelect id="lpin" label="Panel light GPIO pin" value={led.pin ?? 18} used={usedPins(s, "led")} onChange={(v) => patch({ led: { pin: v } })} />
+            </div>
+            <div class="lrow col">
+              <Slider id="bright" label="Brightness" min={0} max={100} step={5} value={led.brightness} format={(v) => `${v}%`}
+                onChange={(v) => patch({ led: { brightness: v } })} />
+            </div>
+          </div>
+          <p class="dim tiny" style="margin:8px 6px">Wire the LED's long leg to that pin through a resistor (about 330 Ω), and its short leg to GND.</p>
+          <span class="sect">What it shows</span>
+          <div class="glass grp">
+            {LIGHT_EVENTS.map(([k, label]) => (
+              <div class="lrow">
+                <span class="grow">{label}</span>
+                <SelectEl class="input" style="width:auto;min-width:140px" aria-label={`Panel light when ${label}`} value={led.patterns[k]}
+                  onChange={(e) => patch({ led: { patterns: { [k]: e.target.value } } })}>
+                  <option value="off">Off</option><option value="solid">Solid</option><option value="slow_pulse">Slow pulse</option><option value="blink">Blink</option>
+                </SelectEl>
+              </div>
+            ))}
+          </div>
+          <p class="dim tiny" style="margin:8px 6px">In Wi-Fi setup mode the panel light always pulses slowly.</p>
+        </>
+      )}
+
       {n.enabled && (
         <>
+          <h2 class="section">LED strip</h2>
+          <HwError msg={hw?.neopixel.error} />
+          {noSpi && <Banner>SPI is switched off on the Pi. On the Pi, run <span class="mono">sudo bash deploy/enable_spi.sh</span> (add <span class="mono">--two</span> for a second strip), then restart it.</Banner>}
           {live && (
             <div class="glass card" aria-label="What the strips show now">
               <div class="row" style="justify-content:space-between"><span class="lbl">Live</span><span class="cap">{STRIP_EVENTS.find(([k]) => k === live.event)?.[1]}</span></div>
@@ -553,7 +587,7 @@ function StripPage() {
               ))}
             </div>
           )}
-          <h2 class="section">Strips</h2>
+          <span class="sect">Strips</span>
           {strips.map((st, i) => (
             <>
               <HwError msg={hw?.neopixel.strip_errors[`strip${i}`] ?? hw?.problems[`strip${i}`]} />
@@ -563,8 +597,8 @@ function StripPage() {
                 <div class="lrow"><label for={`sp${i}`} style="flex:none">Data pin</label>
                   <PinSelect id={`sp${i}`} label={`Strip ${i + 1} data pin`} value={st.pin} pins={[10, 20]} used={{}} onChange={(v) => setStrips(strips.map((x, k) => (k === i ? { ...x, pin: v } : x)))} /></div>
                 <div class="lrow"><label for={`sc${i}`} class="grow">Number of LEDs</label>
-                  <input id={`sc${i}`} type="number" class="input" style="width:96px" min={1} max={450} value={st.count}
-                    onChange={(e) => { const v = Number((e.target as HTMLInputElement).value); if (v >= 1 && v <= 450) setStrips(strips.map((x, k) => (k === i ? { ...x, count: v } : x))); }} /></div>
+                  <NumberField id={`sc${i}`} label={`Strip ${i + 1}: number of LEDs`} min={1} max={450} value={st.count}
+                    onChange={(v) => setStrips(strips.map((x, k) => (k === i ? { ...x, count: v } : x)))} /></div>
                 <ToggleRow label="Reverse direction" sub="If effects run the wrong way along the strip." checked={!!st.reverse}
                   onChange={(v) => setStrips(strips.map((x, k) => (k === i ? { ...x, reverse: v } : x)))} />
               </div>
@@ -573,28 +607,28 @@ function StripPage() {
           {strips.length < 2 && <button class="add-row" onClick={() => setStrips([...strips, { pin: strips[0]?.pin === 10 ? 20 : 10, count: 30, reverse: false }])}><IconPlus class="i" width={18} />Add a second strip</button>}
           <p class="dim tiny" style="margin:8px 6px">Up to 450 LEDs per strip. Strip 1 uses GPIO10 (header pin 19), strip 2 GPIO20 (pin 38). Power long strips from their own 5 V supply, join its ground to the Pi's, and add a level shifter if the first LED flickers.</p>
 
-          <h2 class="section">Look</h2>
+          <span class="sect">Look</span>
           <div class="glass grp">
             <div class="lrow col">
-              <label for="nbr" class="row" style="justify-content:space-between"><span>Brightness</span><span class="num">{n.brightness}%</span></label>
-              <input id="nbr" type="range" min={1} max={100} step={1} value={n.brightness} onChange={(e) => patch({ neopixel: { brightness: Number((e.target as HTMLInputElement).value) } })} />
+              <Slider id="nbr" label="Brightness" min={1} max={100} value={n.brightness} format={(v) => `${v}%`}
+                onChange={(v) => patch({ neopixel: { brightness: v } })} />
             </div>
             <div class="lrow col">
-              <label for="nqb" class="row" style="justify-content:space-between"><span>During quiet hours</span><span class="num">{n.quiet_brightness ? `${n.quiet_brightness}% of that` : "Off"}</span></label>
-              <input id="nqb" type="range" min={0} max={100} step={5} value={n.quiet_brightness} onChange={(e) => patch({ neopixel: { quiet_brightness: Number((e.target as HTMLInputElement).value) } })} />
+              <Slider id="nqb" label="During quiet hours" min={0} max={100} step={5} value={n.quiet_brightness} format={(v) => (v ? `${v}% of that` : "Off")}
+                onChange={(v) => patch({ neopixel: { quiet_brightness: v } })} />
             </div>
             <div class="lrow col">
-              <label for="nsp" class="row" style="justify-content:space-between"><span>Effect speed</span><span class="num">{n.speed}</span></label>
-              <input id="nsp" type="range" min={1} max={100} step={1} value={n.speed} onChange={(e) => patch({ neopixel: { speed: Number((e.target as HTMLInputElement).value) } })} />
+              <Slider id="nsp" label="Effect speed" min={1} max={100} value={n.speed} ends={["Slow", "Fast"]}
+                onChange={(v) => patch({ neopixel: { speed: v } })} />
             </div>
             <div class="lrow"><label for="nord" class="grow">Colour order</label>
-              <select id="nord" class="input" style="width:auto" value={n.order} onChange={(e) => patch({ neopixel: { order: (e.target as HTMLSelectElement).value } })}>
+              <SelectEl id="nord" class="input" style="width:auto" value={n.order} onChange={(e) => patch({ neopixel: { order: (e.target as HTMLSelectElement).value } })}>
                 {["GRB", "RGB", "BRG", "RBG", "GBR", "BGR"].map((o) => <option value={o}>{o}{o === "GRB" ? " (most strips)" : ""}</option>)}
-              </select></div>
+              </SelectEl></div>
             <ColourOrderTest />
           </div>
 
-          <h2 class="section">What it shows</h2>
+          <span class="sect">What the strip shows</span>
           {STRIP_EVENTS.map(([ev, label]) => {
             const e = n.events[ev] ?? { effect: "off", colors: [] };
             const k = EFFECT_COLOURS[e.effect] ?? 1;
@@ -606,9 +640,9 @@ function StripPage() {
                   <button class="btn small" onClick={() => send("POST", "/api/hw/neopixel/try", { event: ev }).then(() => { toast(`Showing “${label}” for 6 seconds`); reload(); }).catch((x) => toast(x.message))}>Try</button></div>
                 <div class="lrow">
                   <label for={`ef-${ev}`} style="flex:none">Effect</label>
-                  <select id={`ef-${ev}`} class="input" style="flex:1;min-width:0;max-width:220px;margin-left:auto" value={e.effect} onChange={(x) => setEvent(ev, { effect: (x.target as HTMLSelectElement).value, colors: cols })}>
+                  <SelectEl id={`ef-${ev}`} class="input" style="flex:1;min-width:0;max-width:220px;margin-left:auto" value={e.effect} onChange={(x) => setEvent(ev, { effect: (x.target as HTMLSelectElement).value, colors: cols })}>
                     {EFFECTS.map(([v, l]) => <option value={v}>{l}</option>)}
-                  </select>
+                  </SelectEl>
                 </div>
                 {k > 0 && (
                   <div class="lrow" style="gap:14px;flex-wrap:wrap">
@@ -628,7 +662,7 @@ function StripPage() {
               </div>
             );
           })}
-          <p class="dim tiny" style="margin:8px 6px">Print progress fills the strip as a print comes out. Wi-Fi setup takes over whenever the printer is in setup mode.</p>
+          <p class="dim tiny" style="margin:8px 6px">Print progress works like a status bar: LED 1 lights first and the bar grows to the last LED as the slip comes out, then stays full for a moment when it's done. Press Try on Printing to watch it fill. Wi-Fi setup takes over whenever the printer is in setup mode.</p>
         </>
       )}
       {editing && (
@@ -668,9 +702,9 @@ function SchedulePrefs() {
         {q.enabled && (
           <div class="lrow">
             <span class="grow">From</span>
-            <input type="time" class="input" style="width:130px" value={q.start} aria-label="Quiet from" onChange={(e) => patch({ schedules: { quiet_hours: { start: (e.target as HTMLInputElement).value } } })} />
+            <TimeField label="Quiet from" minuteStep={5} value={q.start} onChange={(v) => patch({ schedules: { quiet_hours: { start: v } } })} />
             <span>to</span>
-            <input type="time" class="input" style="width:130px" value={q.end} aria-label="Quiet until" onChange={(e) => patch({ schedules: { quiet_hours: { end: (e.target as HTMLInputElement).value } } })} />
+            <TimeField label="Quiet until" minuteStep={5} value={q.end} onChange={(v) => patch({ schedules: { quiet_hours: { end: v } } })} />
           </div>
         )}
       </div>
@@ -678,8 +712,7 @@ function SchedulePrefs() {
       <div class="glass grp">
         <div class="lrow">
           <div class="grow"><div class="title">Daily limit</div><div class="sub" style="white-space:normal">Most scheduled, guest and remote prints per day. 0 = no limit.</div></div>
-          <input type="number" min={0} max={500} class="input" style="width:90px" value={sc.daily_limit} aria-label="Daily limit"
-            onChange={(e) => patch({ schedules: { daily_limit: Number((e.target as HTMLInputElement).value) } })} />
+          <NumberField label="Daily limit" min={0} max={500} value={sc.daily_limit} onChange={(v) => patch({ schedules: { daily_limit: v } })} />
         </div>
         <ToggleRow label="Holiday mode" sub="Pause every schedule." checked={sc.holiday_mode} onChange={(v) => patch({ schedules: { holiday_mode: v } })} />
       </div>
@@ -700,14 +733,14 @@ function HistoryPrefs() {
       <Topbar title="History" back={back} />
       <div class="glass grp">
         <div class="lrow"><span class="grow">Keep up to</span>
-          <select class="input" style="width:auto" value={s.history.max_items} aria-label="Items kept" onChange={(e) => patch({ history: { max_items: Number((e.target as HTMLSelectElement).value) } })}>
+          <SelectEl class="input" style="width:auto" value={s.history.max_items} aria-label="Items kept" onChange={(e) => patch({ history: { max_items: Number((e.target as HTMLSelectElement).value) } })}>
             {[50, 100, 200, 500, 1000, 2000, 0].map((n) => <option value={n}>{n ? `${n} prints` : "No limit"}</option>)}
-          </select>
+          </SelectEl>
         </div>
         <div class="lrow"><span class="grow">For at most</span>
-          <select class="input" style="width:auto" value={s.history.max_days} aria-label="Days kept" onChange={(e) => patch({ history: { max_days: Number((e.target as HTMLSelectElement).value) } })}>
+          <SelectEl class="input" style="width:auto" value={s.history.max_days} aria-label="Days kept" onChange={(e) => patch({ history: { max_days: Number((e.target as HTMLSelectElement).value) } })}>
             {[1, 3, 7, 14, 30, 90, 180, 365, 0].map((n) => <option value={n}>{n === 0 ? "Forever" : n === 1 ? "1 day" : n === 365 ? "1 year" : `${n} days`}</option>)}
-          </select>
+          </SelectEl>
         </div>
       </div>
       <p class="dim tiny" style="margin:8px 6px">Whichever comes first. Each print keeps a small picture of exactly what came out (a few kB), so even "No limit" and "Forever" are fine on the Pi's memory card.</p>
@@ -1093,9 +1126,9 @@ function TelegramPage() {
       <h2 class="section">How messages print</h2>
       <div class="glass grp">
         <div class="lrow"><label for="tgstyle" style="flex:none">Style</label>
-          <select id="tgstyle" class="input" style="flex:1;min-width:0;max-width:220px;margin-left:auto" value={d.style} onChange={(e) => patch({ telegram: { defaults: { style: (e.target as HTMLSelectElement).value } } })}>
+          <SelectEl id="tgstyle" class="input" style="flex:1;min-width:0;max-width:220px;margin-left:auto" value={d.style} onChange={(e) => patch({ telegram: { defaults: { style: (e.target as HTMLSelectElement).value } } })}>
             {TG_STYLES.map(([v, l]) => <option value={v}>{l}</option>)}
-          </select></div>
+          </SelectEl></div>
         <div class="lrow col"><span>Text size</span>
           <Seg label="Text size" value={d.size} onChange={(v) => patch({ telegram: { defaults: { size: v } } })}
             options={["S", "M", "L", "XL"].map((v) => ({ value: v, label: v }))} /></div>
@@ -1104,9 +1137,9 @@ function TelegramPage() {
         {t.ask_options && (
           <>
             <div class="lrow"><label for="tgwait" class="grow">If there's no answer in</label>
-              <select id="tgwait" class="input" style="width:auto" value={String(t.ask_timeout_s)} onChange={(e) => patch({ telegram: { ask_timeout_s: Number((e.target as HTMLSelectElement).value) } })}>
+              <SelectEl id="tgwait" class="input" style="width:auto" value={String(t.ask_timeout_s)} onChange={(e) => patch({ telegram: { ask_timeout_s: Number((e.target as HTMLSelectElement).value) } })}>
                 {[60, 120, 300, 600, 1800].map((v) => <option value={String(v)}>{v / 60} min</option>)}
-              </select></div>
+              </SelectEl></div>
             <div class="lrow col"><span>then</span>
               <Seg label="When there's no answer" value={t.on_timeout} onChange={(v) => patch({ telegram: { on_timeout: v } })}
                 options={[{ value: "print", label: "Print it anyway" }, { value: "cancel", label: "Don't print" }]} /></div>
@@ -1140,11 +1173,11 @@ function TelegramPage() {
                 onInput={(e) => setCmd(i, { description: (e.target as HTMLInputElement).value })} onBlur={() => saveCmds(cmds)} />
             </div>
             <div class="lrow"><label for={`ct${i}`} style="flex:none">It should</label>
-              <select id={`ct${i}`} class="input" style="flex:1;min-width:0;max-width:240px;margin-left:auto" value={c.type} onChange={(e) => setCmd(i, { type: (e.target as HTMLSelectElement).value }, true)}>
+              <SelectEl id={`ct${i}`} class="input" style="flex:1;min-width:0;max-width:240px;margin-left:auto" value={c.type} onChange={(e) => setCmd(i, { type: (e.target as HTMLSelectElement).value }, true)}>
                 <option value="reply">Reply with text</option>
                 <option value="action">Print something</option>
                 <option value="style">Set how the next message prints</option>
-              </select></div>
+              </SelectEl></div>
             {c.type === "reply" && (
               <>
                 <div class="lrow col">
@@ -1157,17 +1190,17 @@ function TelegramPage() {
             )}
             {c.type === "action" && (
               <div class="lrow"><label for={`ca${i}`} style="flex:none">Print</label>
-                <select id={`ca${i}`} class="input" style="flex:1;min-width:0;max-width:240px;margin-left:auto" value={c.action ?? ""} onChange={(e) => setCmd(i, { action: (e.target as HTMLSelectElement).value }, true)}>
+                <SelectEl id={`ca${i}`} class="input" style="flex:1;min-width:0;max-width:240px;margin-left:auto" value={c.action ?? ""} onChange={(e) => setCmd(i, { action: (e.target as HTMLSelectElement).value }, true)}>
                   <option value="" disabled>Choose…</option>
                   {actions.map((a) => <option value={a.id}>{a.label.replace("Run routine: ", "Routine: ")}</option>)}
-                </select></div>
+                </SelectEl></div>
             )}
             {c.type === "style" && (
               <>
                 <div class="lrow"><label for={`cs${i}`} style="flex:none">Style</label>
-                  <select id={`cs${i}`} class="input" style="flex:1;min-width:0;max-width:220px;margin-left:auto" value={c.style ?? "big"} onChange={(e) => setCmd(i, { style: (e.target as HTMLSelectElement).value }, true)}>
+                  <SelectEl id={`cs${i}`} class="input" style="flex:1;min-width:0;max-width:220px;margin-left:auto" value={c.style ?? "big"} onChange={(e) => setCmd(i, { style: (e.target as HTMLSelectElement).value }, true)}>
                     {TG_STYLES.map(([v, l]) => <option value={v}>{l}</option>)}
-                  </select></div>
+                  </SelectEl></div>
                 <div class="lrow col"><span>Text size</span>
                   <Seg label={`/${c.name} text size`} value={c.size ?? "M"} onChange={(v) => setCmd(i, { size: v }, true)}
                     options={["S", "M", "L", "XL"].map((v) => ({ value: v, label: v }))} /></div>
@@ -1256,8 +1289,7 @@ function TimePage() {
             <div class="row">
               <label class="sr-only" for="tdate">Date</label>
               <input id="tdate" type="date" class="input grow" value={manual.date} onInput={(e) => setManual({ ...manual, date: (e.target as HTMLInputElement).value })} />
-              <label class="sr-only" for="ttime">Time</label>
-              <input id="ttime" type="time" class="input" style="width:130px" value={manual.time} onInput={(e) => setManual({ ...manual, time: (e.target as HTMLInputElement).value })} />
+              <TimeField id="ttime" label="Time" value={manual.time} onChange={(v) => setManual({ ...manual, time: v })} />
             </div>
             <button class="btn block" disabled={busy || !manual.date || !manual.time} onClick={() => put({ epoch_ms: new Date(`${manual.date}T${manual.time}:00`).getTime() }, "Clock set")}>Set this date and time</button>
             <p class="cap" style="margin:0">The date and time are read in this device's time zone. The printer has no battery clock, so after a power cut it needs setting again (or the internet).</p>
@@ -1266,9 +1298,9 @@ function TimePage() {
       )}
       <h2 class="section">Time zone</h2>
       <div class="glass card">
-        <select class="input" value={t.timezone} aria-label="Time zone" disabled={busy} onChange={(e) => put({ timezone: (e.target as HTMLSelectElement).value }, "Time zone saved")}>
+        <SelectEl class="input" value={t.timezone} aria-label="Time zone" disabled={busy} onChange={(e) => put({ timezone: (e.target as HTMLSelectElement).value }, "Time zone saved")}>
           {(zones.includes(t.timezone) ? zones : [t.timezone, ...zones]).map((z) => <option value={z}>{z.replace(/_/g, " ")}</option>)}
-        </select>
+        </SelectEl>
         <p class="cap" style="margin:8px 4px 0">Schedules, quiet hours and the time on prints use this zone.</p>
       </div>
     </>
@@ -1324,9 +1356,9 @@ function GuestPage() {
                 options={[{ value: "approve", label: "Wait for my OK" }, { value: "print", label: "Print straight away" }]} />
             </div>
             <div class="lrow"><span class="grow">Longest note</span>
-              <select class="input" style="width:auto" value={g.max_chars} aria-label="Longest note" onChange={(e) => patch({ guest: { max_chars: Number((e.target as HTMLSelectElement).value) } })}>
+              <SelectEl class="input" style="width:auto" value={g.max_chars} aria-label="Longest note" onChange={(e) => patch({ guest: { max_chars: Number((e.target as HTMLSelectElement).value) } })}>
                 {[140, 280, 500, 1000].map((n) => <option value={n}>{n} characters</option>)}
-              </select>
+              </SelectEl>
             </div>
           </>
         )}
@@ -1361,28 +1393,27 @@ function UsbBackupGroup() {
           <>
             <div class="lrow">
               <span class="grow">How often</span>
-              <select class="input" style="width:150px" value={b.frequency} aria-label="How often" onChange={(e) => set({ frequency: (e.target as HTMLSelectElement).value })}>
+              <SelectEl class="input" style="width:150px" value={b.frequency} aria-label="How often" onChange={(e) => set({ frequency: (e.target as HTMLSelectElement).value })}>
                 <option value="daily">Every day</option>
                 <option value="weekly">Every week</option>
                 <option value="monthly">Every month (1st)</option>
-              </select>
+              </SelectEl>
             </div>
             {b.frequency === "weekly" && (
               <div class="lrow">
                 <span class="grow">Day</span>
-                <select class="input" style="width:150px" value={String(b.weekday)} aria-label="Day of the week" onChange={(e) => set({ weekday: Number((e.target as HTMLSelectElement).value) })}>
+                <SelectEl class="input" style="width:150px" value={String(b.weekday)} aria-label="Day of the week" onChange={(e) => set({ weekday: Number((e.target as HTMLSelectElement).value) })}>
                   {WEEKDAYS.map((d, i) => <option value={String(i)}>{d}</option>)}
-                </select>
+                </SelectEl>
               </div>
             )}
             <div class="lrow">
               <span class="grow">Time</span>
-              <input type="time" class="input" style="width:150px" value={b.time} aria-label="Backup time" onChange={(e) => set({ time: (e.target as HTMLInputElement).value })} />
+              <TimeField label="Backup time" minuteStep={5} value={b.time} onChange={(v) => set({ time: v })} />
             </div>
             <div class="lrow">
               <div class="grow"><div class="title">Keep</div><div class="sub" style="white-space:normal">Older backups on the drive are deleted.</div></div>
-              <input type="number" min={1} max={100} class="input" style="width:90px" value={b.keep} aria-label="Backups to keep"
-                onChange={(e) => set({ keep: Math.max(1, Math.min(100, Number((e.target as HTMLInputElement).value) || 10)) })} />
+              <NumberField label="Backups to keep" min={1} max={100} value={b.keep} onChange={(v) => set({ keep: v })} />
             </div>
           </>
         )}
@@ -1426,15 +1457,14 @@ function RestartGroup(props: { next: string | null; last: { at: number; ok: bool
             </div>
             {r.frequency === "weekly" && (
               <div class="lrow"><span style="flex:none">Day</span>
-                <select class="input" style="flex:1;min-width:0;max-width:220px;margin-left:auto" aria-label="Restart day" value={String(r.weekday)}
+                <SelectEl class="input" style="flex:1;min-width:0;max-width:220px;margin-left:auto" aria-label="Restart day" value={String(r.weekday)}
                   onChange={(e) => patch({ restart: { weekday: Number((e.target as HTMLSelectElement).value) } })}>
                   {WEEKDAYS.map((n, i) => <option value={String(i)}>{n}</option>)}
-                </select>
+                </SelectEl>
               </div>
             )}
             <div class="lrow"><span class="grow">Time</span>
-              <input type="time" class="input" style="width:130px" aria-label="Restart time" value={r.time}
-                onChange={(e) => patch({ restart: { time: (e.target as HTMLInputElement).value || "04:00" } })} />
+              <TimeField label="Restart time" minuteStep={5} value={r.time} onChange={(v) => patch({ restart: { time: v || "04:00" } })} />
             </div>
           </>
         )}
@@ -1521,7 +1551,21 @@ function DevicePage() {
 // Groups, in this order on Settings: what gets printed and how; where content comes from;
 // messages from other people; time; the parts wired to the Pi; and the system itself.
 const quietMeta = () => { const sc = settings.value?.schedules; return sc ? (sc.holiday_mode ? "Holiday mode" : sc.quiet_hours?.enabled ? `Quiet ${sc.quiet_hours.start}–${sc.quiet_hours.end}` : "") : ""; };
-const onOff = (on: boolean | undefined, text: string) => (on === false ? "Off" : text);
+function buttonsMeta() {
+  const s = settings.value;
+  if (!s) return "";
+  const n = (s.button?.enabled !== false ? 1 : 0) + (s.button2?.enabled ? 1 : 0);
+  return n === 0 ? "Off" : n === 2 ? "2 buttons" : s.button?.enabled !== false ? `GPIO${s.button?.pin ?? 17}` : `Button 2 · GPIO${s.button2?.pin ?? 27}`;
+}
+function lightsMeta() {
+  const s = settings.value;
+  if (!s) return "";
+  const parts: string[] = [];
+  if (s.led?.enabled !== false) parts.push("Panel light");
+  if (s.neopixel?.enabled) parts.push(`${(s.neopixel.strips ?? []).reduce((a: number, x: any) => a + (x.count || 0), 0)} LEDs`);
+  return parts.length ? parts.join(" · ") : "Off";
+}
+
 export const SETTINGS_PAGES: SettingsPage[] = [
   // Printing
   { id: "printer", Icon: IconPrinter, title: "Printer", group: "Printing", Component: PrinterPage, meta: () => { const p = settings.value?.printer; return p ? `${String(p.speed).replace(/^./, (c: string) => c.toUpperCase())} speed` : ""; } },
@@ -1541,10 +1585,9 @@ export const SETTINGS_PAGES: SettingsPage[] = [
   { id: "schedules", Icon: IconAlarm, title: "Schedules", group: "Time & schedules", Component: SchedulePrefs, meta: quietMeta },
   { id: "time", Icon: IconClock, title: "Date & time", group: "Time & schedules", Component: TimePage, meta: () => settings.value?.schedules?.timezone?.replace(/_/g, " ") ?? "" },
   // Hardware
-  { id: "button", Icon: IconButton, title: "Button", group: "Hardware", Component: ButtonPage, meta: () => onOff(settings.value?.button?.enabled, `GPIO${settings.value?.button?.pin ?? 17}`) },
-  { id: "light", Icon: IconBulb, title: "Panel light", group: "Hardware", Component: LightPage, meta: () => onOff(settings.value?.led?.enabled, `GPIO${settings.value?.led?.pin ?? 18}`) },
+  { id: "button", Icon: IconButton, title: "Buttons", group: "Hardware", Component: ButtonPage, meta: buttonsMeta },
+  { id: "lights", Icon: IconBulb, title: "Lights", group: "Hardware", Component: LightsPage, meta: lightsMeta },
   { id: "fan", Icon: IconFan, title: "Fan", group: "Hardware", Component: FanPage, meta: () => (settings.value?.fan?.enabled ? (settings.value.fan.mode === "always" ? "Always on" : `From ${settings.value.fan.start_temp} °C`) : "Off") },
-  { id: "strip", Icon: IconStrip, title: "LED strip", group: "Hardware", Component: StripPage, meta: () => (settings.value?.neopixel?.enabled ? `${(settings.value.neopixel.strips ?? []).reduce((a: number, x: any) => a + (x.count || 0), 0)} LEDs` : "Off") },
   // System
   { id: "wifi", Icon: IconWifi, title: "Wi-Fi", group: "System", Component: WifiPage, meta: () => wifi.value?.ssid ?? "" },
   { id: "access", Icon: IconLock, title: "Passwords & access", group: "System", Component: AccessPage },
