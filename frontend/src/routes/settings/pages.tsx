@@ -3,9 +3,9 @@
 import type { FunctionComponent } from "preact";
 import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { api, get, send, upload, type FontInfo } from "../../lib/api";
+import { api, get, preview as previewDoc, send, upload, type FontInfo } from "../../lib/api";
 import { inboxWaiting, jobs, printer, settings, trackJob, wifi } from "../../lib/state";
-import { IconBulb, IconCalendar, IconClock, IconCloud, IconDevice, IconEye, IconFont, IconHistory, IconLock, IconMail, IconPlus, IconPrinter, IconStar, IconTrash, IconFan, IconStrip, IconRoll, IconInbox, IconNote, IconButton, IconBackup, IconAlarm, IconBot, IconWifi, IconLog } from "../../components/icons";
+import { IconBulb, IconCalendar, IconClock, IconCloud, IconDevice, IconEye, IconFont, IconHistory, IconLock, IconMail, IconPlus, IconPrinter, IconStar, IconTrash, IconFan, IconStrip, IconRoll, IconInbox, IconNote, IconButton, IconBackup, IconAlarm, IconBot, IconWifi, IconLog, IconDesign } from "../../components/icons";
 import { Banner, Chevron, Seg, Sheet, timeAgo, toast, Toggle, ToggleRow, Topbar } from "../../components/ui";
 import { AccessPage, useBack, WifiPage } from "../Settings";
 import { EmailPage, TelegramConnection, TelegramRemove } from "./remote";
@@ -133,6 +133,37 @@ function PrintTiming(props: { rowsPerS: number; measuredAt: number | null }) {
             <button class="btn btn-ghost small" onClick={() => { setJobId(null); setT0(null); }}>Cancel</button>
           </>
         )}
+      </div>
+    </>
+  );
+}
+
+// ----------------------------------------------------------- Print design --
+const DESIGN_SAMPLE = { blocks: [{ type: "text", text: "Milk, eggs, bread", size: "L" }] };
+
+/** How every slip looks; for now, whether it ends with the END · TEAR HERE line. */
+function DesignPage() {
+  const back = useBack();
+  const [s, patch] = useSettings();
+  const [img, setImg] = useState<string | null>(null);
+  const endMark = s?.design?.end_mark !== false;
+  useEffect(() => {
+    let url: string | null = null;
+    previewDoc(DESIGN_SAMPLE as any).then((p) => { url = p.url; setImg(p.url); }).catch(() => setImg(null));
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [endMark, s?.printer?.paper_saver]);
+  if (!s) return null;
+  return (
+    <>
+      <Topbar title="Print design" back={back} />
+      <div class="glass grp">
+        <ToggleRow label="End line" sub="Prints an END · TEAR HERE line under every slip, so you can see where to tear and tell slips apart." checked={endMark}
+          onChange={(v) => patch({ design: { end_mark: v } })} />
+      </div>
+      <p class="dim tiny" style="margin:8px 6px">{endMark ? "Each slip and each copy ends with the line." : "Off: slips end with a little blank paper instead, so tearing doesn't clip the last line."} Scheduled prints have their own setting for the cut lines between blocks (Schedules › a schedule › Cut line between blocks).</p>
+      <h2 class="section">How a slip ends</h2>
+      <div class="glass card designprev">
+        <div class="paper">{img ? <img class="px" src={img} alt={`A sample slip, ${endMark ? "ending with the END · TEAR HERE line" : "without the end line"}`} /> : <div class="shim" style="height:140px" />}</div>
       </div>
     </>
   );
@@ -463,7 +494,7 @@ function FanPage() {
 // -------------------------------------------------------------- LED strip --
 const EFFECTS: [string, string][] = [["off", "Off"], ["solid", "Solid"], ["breathe", "Breathe"], ["blink", "Blink"], ["chase", "Chase"],
   ["wipe", "Colour wipe"], ["rainbow", "Rainbow"], ["sparkle", "Sparkle"], ["progress", "Print progress"]];
-const STRIP_EVENTS: [string, string][] = [["idle", "Idle"], ["printing", "Printing"], ["message_waiting", "Message waiting"],
+const STRIP_EVENTS: [string, string][] = [["idle", "Idle"], ["printing", "Printing"], ["schedule_soon", "Scheduled print coming up"], ["message_waiting", "Message waiting"],
   ["paper_out", "Paper out"], ["error", "Printer error / offline"], ["setup", "Wi-Fi setup"]];
 /** How many colours each effect takes: [fewest, most]. Mirrors hw/neopixel.py (MAX_COLOURS = 8). */
 const EFFECT_COLOURS: Record<string, [number, number]> = { off: [0, 0], solid: [1, 8], breathe: [1, 8], blink: [1, 8], chase: [1, 8],
@@ -679,7 +710,7 @@ function ColourOrderTest() {
   );
 }
 
-const LIGHT_EVENTS: [string, string][] = [["idle", "Idle"], ["printing", "Printing"], ["message_waiting", "New message waiting"], ["paper_out", "Paper out"], ["error", "Error"]];
+const LIGHT_EVENTS: [string, string][] = [["idle", "Idle"], ["printing", "Printing"], ["schedule_soon", "Scheduled print coming up"], ["message_waiting", "New message waiting"], ["paper_out", "Paper out"], ["error", "Error"]];
 
 /** Panel light (one LED on a GPIO pin) and WS2812 strips on one page: switch on either or both. */
 function LightsPage() {
@@ -707,6 +738,20 @@ function LightsPage() {
           onChange={(v) => patch({ neopixel: { enabled: v } })} />
       </div>
       {!ledOn && !n.enabled && <p class="dim tiny" style="margin:8px 6px">No lights in use. Switch one on above to set it up.</p>}
+      {(ledOn || n.enabled) && (
+        <>
+          <h2 class="section">Scheduled print coming up</h2>
+          <div class="glass grp">
+            <div class="lrow">
+              <div class="grow"><div>Start glowing</div>
+                <div class="cap">{(s.schedules?.soon_minutes ?? 10) > 0 ? `${s.schedules?.soon_minutes ?? 10} min before a scheduled print` : "Off"}</div></div>
+              <NumberField label="Minutes before a scheduled print the lights start, 0 for never" min={0} max={240} step={5} unit="min"
+                value={s.schedules?.soon_minutes ?? 10} onChange={(v) => patch({ schedules: { soon_minutes: v } })} />
+            </div>
+          </div>
+          <p class="dim tiny" style="margin:8px 6px">The lights switch to the "Scheduled print coming up" look below until the print starts. Not during holiday mode, or for prints due in quiet hours. Printing, errors and paper out take priority.</p>
+        </>
+      )}
 
       {ledOn && (
         <>
@@ -1813,6 +1858,7 @@ function lightsMeta() {
 export const SETTINGS_PAGES: SettingsPage[] = [
   // Printing
   { id: "printer", Icon: IconPrinter, title: "Printer", group: "Printing", Component: PrinterPage, meta: () => { const p = settings.value?.printer; return p ? `${String(p.speed).replace(/^./, (c: string) => c.toUpperCase())} speed` : ""; } },
+  { id: "design", Icon: IconDesign, title: "Print design", group: "Printing", Component: DesignPage, meta: () => (settings.value?.design?.end_mark === false ? "No end line" : "End line on") },
   { id: "paper", Icon: IconRoll, title: "Paper roll", group: "Printing", Component: PaperPage, meta: () => `About ${printer.value?.paper_percent ?? 100}% left` },
   { id: "fonts", Icon: IconFont, title: "Fonts", group: "Printing", Component: FontsPage },
   { id: "history", Icon: IconHistory, title: "History", group: "Printing", Component: HistoryPrefs, meta: () => { const h = settings.value?.history; return h ? (h.max_days ? `${h.max_days} days` : "Forever") : ""; } },

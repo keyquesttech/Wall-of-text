@@ -338,3 +338,39 @@ async def test_once_schedule_prints_on_its_date_then_switches_off(env):
     assert [j["title"] for j in jobs(svc)] == ["Note"]
     s = sch.get(s["id"])
     assert s["enabled"] is False and s["next_run"] is None
+
+
+async def test_schedule_cut_lines_or_one_print(env):
+    svc, sch, *_ = env
+    s = sch.save({"name": "Morning", "time": "07:00", "sections": [{"type": "fortune"}, {"type": "date"}]})
+    assert s["cut_lines"] is True
+    doc = await sch.preview_doc(s)
+    assert [b["type"] for b in doc["blocks"]].count("cut") == 1
+    s = sch.save({"cut_lines": False}, s["id"])
+    assert s["cut_lines"] is False and sch.get(s["id"])["cut_lines"] is False
+    doc = await sch.preview_doc(s)
+    assert "cut" not in [b["type"] for b in doc["blocks"]] and len(doc["blocks"]) == 2  # one print
+    assert sch.save({"name": "Renamed"}, s["id"])["cut_lines"] is False  # kept when other things change
+
+
+async def test_lights_show_a_schedule_coming_up(env):
+    svc, sch, clock, *_ = env
+    svc.app_settings.patch({"schedules": {"quiet_hours": {"enabled": False}, "soon_minutes": 10}})
+    seen = []
+    svc.events.listeners.append(lambda name, d: name == "schedule_soon" and seen.append(d))
+    clock.t = ts(2026, 11, 20, 6, 40)
+    s = sch.save({"name": "Morning", "time": "07:00", "days": list(range(7)), "sections": [{"type": "fortune"}]})
+    assert sch.upcoming() is None and not seen  # 20 minutes away: not yet
+    clock.t = ts(2026, 11, 20, 6, 52)
+    sch.check_soon()
+    assert seen[-1]["soon"] and seen[-1]["name"] == "Morning"
+    assert svc.led_ctl.event() == "schedule_soon"
+    sch.check_soon()
+    assert len(seen) == 1  # only on change
+    svc.app_settings.patch({"schedules": {"soon_minutes": 5}})  # a shorter lead time: off at once
+    assert seen[-1]["soon"] is False and svc.led_ctl.event() == "idle"
+    svc.app_settings.patch({"schedules": {"soon_minutes": 10, "quiet_hours": {"enabled": True, "start": "06:30", "end": "07:30"}}})
+    assert sch.upcoming() is None  # due in quiet hours: it won't print then
+    svc.app_settings.patch({"schedules": {"quiet_hours": {"enabled": False}, "soon_minutes": 0}})
+    assert sch.upcoming() is None  # 0 = never
+    assert s["id"]

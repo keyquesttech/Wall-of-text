@@ -469,3 +469,5 @@ a.btn-green, a.btn { text-decoration: none; }
 .logico svg { width: 20px; height: 20px; }
 .logrow.warning .logico { color: #FFC46B; } .logrow.error .logico { color: var(--pink-text); }
 .logmsg { color: var(--hi); font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
+.designprev { display: flex; justify-content: center; padding: 18px 16px; }
+.designprev .paper { background: var(--paper); padding: 12px 0 0; box-shadow: 0 10px 28px rgba(0, 0, 0, .45); }

@@ -254,3 +254,9 @@ def test_effects_with_more_colours():
     assert render("blink", [r], 1, 0, speed=50)[0] == r and (0, 0, 0) in {render("blink", [r], 1, t / 10)[0] for t in range(20)}
     chase = {p for t in range(30) for p in render("chase", [r, g, b, (9, 9, 9)], 12, t / 10)}
     assert {r, g, b, (9, 9, 9)} <= chase
+
+
+def test_try_schedule_soon(client):
+    client.patch("/api/settings", json={"neopixel": {"enabled": True, "strips": [{"pin": 10, "count": 4}]}})
+    assert client.post("/api/hw/neopixel/try", json={"event": "schedule_soon"}).json()["ok"]
+    assert client.get("/api/hw").json()["neopixel"]["live"]["event"] == "schedule_soon"

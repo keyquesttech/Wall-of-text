@@ -210,7 +210,7 @@ class Hardware:
                     self.fan.step()  # a new mode or temperature takes effect now, not at the next check
             except Exception:
                 log.exception("hardware apply failed")
-        if self.neo and name in ("printer", "wifi", "inbox", "progress", "settings"):
+        if self.neo and name in ("printer", "wifi", "inbox", "progress", "settings", "schedule_soon"):
             self.neo.on_event(name, data, self.svc.led_ctl.event)
 
     def close(self) -> None:

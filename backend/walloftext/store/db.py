@@ -158,6 +158,10 @@ MIGRATIONS: list[str] = [
     CREATE INDEX event_log_ts ON event_log (ts);
     CREATE INDEX event_log_cat ON event_log (category, id);
     """,
+    # 12: per schedule, a dashed cut line between its blocks (1) or one continuous print (0)
+    """
+    ALTER TABLE schedules ADD COLUMN cut_lines INTEGER NOT NULL DEFAULT 1;
+    """,
 ]
 
 

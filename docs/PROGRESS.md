@@ -1,5 +1,17 @@
 # Progress
 
+## 29 Nov 2026 (late night): end line, cut lines per schedule, "scheduled print coming up" light
+- **Settings › Print design** (Printing): "End line" switches the END · TEAR HERE mark on or off for
+  every print (`design.end_mark`). Off leaves 24 blank dot rows instead, so tearing doesn't clip the
+  last line. The page shows a live sample.
+- **Schedules**: "Cut line between blocks" per schedule (DB migration 12 `schedules.cut_lines`). Off
+  prints the blocks as one continuous slip; the editor preview follows it.
+- **Lights: "Scheduled print coming up"**: a new status for the strip (effect + colours) and the panel
+  light (pattern). It starts `schedules.soon_minutes` before an enabled schedule is due (default 10,
+  0 = never; set on the Lights page) and lasts until the print starts. Not in holiday mode or for
+  prints due in quiet hours. Priority: below printing, errors and paper out; above message waiting.
+  Checked every 20 s and at once when settings or schedules change.
+
 ## 29 Nov 2026 (late night): forecasts reused for 15 minutes
 - A fetched forecast is reused for up to 15 minutes (`sources/hub.py` REUSE_S): weather prints,
   schedule conditions, the routine preview and the Weather page share one fetch (2 Met Office

@@ -70,6 +70,15 @@ class Scheduler:
         self.waiting_for_clock = False
         self._task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
+        self._soon_key: str | None = None  # the schedule the lights are showing as "coming up"
+        # a new lead time, holiday mode or quiet hours change what counts as coming up: check at once
+        svc.events.listeners.append(lambda name, data: name == "settings" and self._check_soon_safe())
+
+    def _check_soon_safe(self) -> None:
+        try:
+            self.check_soon()
+        except Exception:
+            log.exception("checking upcoming schedules failed")
 
     def _clock_ok(self) -> bool:
         """Set from the internet, or set by hand since this boot (Settings › Date & time). A time
@@ -91,6 +100,7 @@ class Scheduler:
         for k in ("days", "sections", "conditions"):
             d[k] = json.loads(d[k] or "[]")
         d["enabled"] = bool(d["enabled"])
+        d["cut_lines"] = bool(d.get("cut_lines", 1))
         d["once"] = d.pop("once_on", None)
         d["next_run"] = self.next_run_ts(d)
         return d
@@ -124,22 +134,26 @@ class Scheduler:
         vals = (
             (merged.get("name") or "Untitled")[:60], 1 if merged.get("enabled", True) else 0, tm or None,
             json.dumps(days), json.dumps(merged.get("sections") or []), json.dumps(merged.get("conditions") or []),
-            merged.get("icon") or None, once,
+            merged.get("icon") or None, once, 0 if merged.get("cut_lines") is False else 1,
         )
         if cur:
-            c.execute("UPDATE schedules SET name=?, enabled=?, time=?, days=?, sections=?, conditions=?, icon=?, once_on=? "
-                      "WHERE id=?", (*vals, sid))
+            c.execute("UPDATE schedules SET name=?, enabled=?, time=?, days=?, sections=?, conditions=?, icon=?, once_on=?, "
+                      "cut_lines=? WHERE id=?", (*vals, sid))
             if (data.get("time") and data.get("time") != cur.get("time")) or ("once" in data and data["once"] != cur.get("once")):
                 # moved: don't fire for a time that already passed today
                 c.execute("UPDATE schedules SET last_due=? WHERE id=?", (self.clock(), sid))
+            self._check_soon_safe()
         else:
             sid = uuid.uuid4().hex[:10]
-            c.execute("INSERT INTO schedules(id,name,enabled,time,days,sections,conditions,icon,once_on,created_at,last_due) "
-                      "VALUES(?,?,?,?,?,?,?,?,?,?,?)", (sid, *vals, self.clock(), self.clock()))
+            c.execute("INSERT INTO schedules(id,name,enabled,time,days,sections,conditions,icon,once_on,cut_lines,created_at,last_due) "
+                      "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", (sid, *vals, self.clock(), self.clock()))
+            self._check_soon_safe()
         return self.get(sid)
 
     def delete(self, sid: str) -> bool:
-        return self.svc.store.conn().execute("DELETE FROM schedules WHERE id=?", (sid,)).rowcount > 0
+        gone = self.svc.store.conn().execute("DELETE FROM schedules WHERE id=?", (sid,)).rowcount > 0
+        self._check_soon_safe()
+        return gone
 
     # ------------------------------------------------------------ times --
     def _dues(self, s: dict, start: datetime, end: datetime):
@@ -186,6 +200,7 @@ class Scheduler:
         while True:
             try:
                 await self.tick()
+                self.check_soon()
                 usb = self.svc.extras.get("usb_backup")
                 if usb is not None and not self.waiting_for_clock:
                     await usb.tick()
@@ -197,6 +212,31 @@ class Scheduler:
             except Exception:
                 log.exception("scheduler tick failed")
             await asyncio.sleep(20)
+
+    def upcoming(self) -> dict | None:
+        """The next schedule due within the lights' lead time (Settings › Lights), or None.
+        Nothing counts in holiday mode, or when quiet hours would hold the print anyway."""
+        sch = self.svc.app_settings.get("schedules")
+        lead = int(sch.get("soon_minutes", 10) or 0) * 60
+        if lead <= 0 or sch.get("holiday_mode") or self.waiting_for_clock:
+            return None
+        now = self.clock()
+        best = None
+        for s in self.list():
+            at = s.get("next_run")
+            if at and now < at <= now + lead and (best is None or at < best["at"]):
+                if self.hold_until(datetime.fromtimestamp(at, self.tz())):
+                    continue  # due in quiet hours: it won't print then, so don't light up for it
+                best = {"id": s["id"], "name": s["name"], "at": at}
+        return best
+
+    def check_soon(self) -> None:
+        """Tell the lights when a scheduled print comes within the lead time, and when it's gone."""
+        up = self.upcoming()
+        key = up["id"] if up else None
+        if key != self._soon_key:
+            self._soon_key = key
+            self.svc.events.publish("schedule_soon", {"soon": bool(up), **(up or {})})
 
     def status(self) -> dict:
         sch = self.svc.app_settings.get("schedules")
@@ -354,7 +394,7 @@ class Scheduler:
         if held and held - due.timestamp() > LATE_WINDOW_S:
             self._missed(s, f"It was due at {due:%H:%M}, during quiet hours.")
             return None
-        doc = await self.svc.extras["sources"].routine_doc(s["sections"], ctx)
+        doc = await self.svc.extras["sources"].routine_doc(s["sections"], ctx, s.get("cut_lines", True))
         jid = self.svc.print_document(doc, "Schedule", s["name"], held_until=held,
                                       meta={"schedule_id": s["id"], "late": late, "due": due.isoformat()})
         self._result(s["id"], "held" if held else "printed", "Late" if late else "")
@@ -365,10 +405,10 @@ class Scheduler:
         if not s:
             return "That routine no longer exists."
         ctx = await self._gather(s)
-        doc = await self.svc.extras["sources"].routine_doc(s["sections"], ctx)
+        doc = await self.svc.extras["sources"].routine_doc(s["sections"], ctx, s.get("cut_lines", True))
         self.svc.print_document(doc, source, s["name"], meta={"schedule_id": sid, "manual": True})
         return f"Printing “{s['name']}”."
 
     async def preview_doc(self, s: dict) -> dict:
         ctx = await self._gather(s)
-        return await self.svc.extras["sources"].routine_doc(s["sections"], ctx)
+        return await self.svc.extras["sources"].routine_doc(s["sections"], ctx, s.get("cut_lines", True))

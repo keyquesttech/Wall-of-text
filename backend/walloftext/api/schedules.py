@@ -24,6 +24,7 @@ class ScheduleBody(BaseModel):
     conditions: list[dict[str, Any]] | None = Field(default=None, max_length=5)
     icon: str | None = Field(default=None, max_length=20)
     once: str | None = None  # YYYY-MM-DD: print on this date only, then switch off
+    cut_lines: bool | None = None  # a dashed cut line between blocks (default), or one continuous print
 
     @field_validator("once")
     @classmethod
@@ -95,7 +96,8 @@ async def run_now(sid: str, request: Request):
 @router.post("/schedules/preview")
 async def preview(body: ScheduleBody, request: Request):
     svc = request.app.state.svc
-    data = {"sections": body.sections or [], "conditions": body.conditions or []}
+    data = {"sections": body.sections or [], "conditions": body.conditions or [],
+            "cut_lines": body.cut_lines is not False}
     doc = await _sched(request).preview_doc(data)
     res = await asyncio.to_thread(svc.renderer.render, doc)
     return Response(await asyncio.to_thread(res.png), media_type="image/png",

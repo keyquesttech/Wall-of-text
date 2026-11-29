@@ -113,7 +113,7 @@ async def fan_test(request: Request):
 
 
 class TryBody(BaseModel):
-    event: str = Field(pattern="^(idle|printing|message_waiting|paper_out|error|setup)$")
+    event: str = Field(pattern="^(idle|printing|schedule_soon|message_waiting|paper_out|error|setup)$")
 
 
 @router.post("/hw/neopixel/try")

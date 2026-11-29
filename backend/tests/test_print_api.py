@@ -128,3 +128,16 @@ def test_settings_can_reset_nullable_fields(c):
     # non-nullable fields ignore null and wrong types
     p = c.patch("/api/settings", json={"printer": {"darkness": None, "extra_feed": "x"}}).json()["printer"]
     assert p["darkness"] == 120 and p["extra_feed"] == 0
+
+
+def test_end_line_can_be_switched_off(c):
+    import io
+    import numpy as np
+    from PIL import Image
+    doc = {"document": {"blocks": [{"type": "text", "text": "Hello"}]}}
+    on = Image.open(io.BytesIO(c.post("/api/preview", json=doc).content))
+    c.patch("/api/settings", json={"design": {"end_mark": False}})
+    off = Image.open(io.BytesIO(c.post("/api/preview", json=doc).content))
+    tail = lambda im: np.asarray(im.convert("1"), dtype=bool)[-70:]  # noqa: E731  True = white paper
+    assert not tail(on).all() and tail(off)[-20:].all()  # the black END tag is gone, blank paper instead
+    assert off.height < on.height

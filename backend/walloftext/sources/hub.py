@@ -320,8 +320,9 @@ class Sources:
             return [{"type": "group", "blocks": blocks}] if blocks else []
         return []
 
-    async def routine_doc(self, sections: list[dict], ctx: dict | None = None) -> dict:
-        """Each block's slip one after another, a dashed cut rule between them; the renderer adds the
+    async def routine_doc(self, sections: list[dict], ctx: dict | None = None, cut_lines: bool = True) -> dict:
+        """Each block's slip one after another, a dashed cut rule between them (or none: one
+        continuous print, if the schedule's "Cut line between blocks" is off); the renderer adds the
         single end mark after the last block (PRINT_TEMPLATES 1, 4.7)."""
         ctx = ctx or {}
         parts: list[list[dict]] = []
@@ -342,7 +343,7 @@ class Sources:
                                 "now": self._now().replace(tzinfo=None).isoformat()}}]]
         blocks: list[dict] = []
         for i, p in enumerate(parts):
-            if i:
+            if i and cut_lines:
                 blocks.append({"type": "cut"})
             blocks += p
         return {"blocks": blocks}

@@ -24,7 +24,7 @@ import numpy as np
 log = logging.getLogger(__name__)
 
 EFFECTS = ("off", "solid", "breathe", "blink", "chase", "wipe", "rainbow", "sparkle", "progress")
-EVENTS = ("idle", "printing", "message_waiting", "paper_out", "error", "setup")
+EVENTS = ("idle", "printing", "schedule_soon", "message_waiting", "paper_out", "error", "setup")
 SPI_HZ = 2_400_000
 MAX_LEDS = 450  # 9 SPI bytes per LED in one 4096-byte spidev transfer
 RESET_BYTES = 15  # > 50 µs low at 2.4 MHz

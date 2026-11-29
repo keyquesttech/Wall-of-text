@@ -10,7 +10,7 @@ import {
   IconSun, IconTasks, IconTrash, IconUp, IconCreate,
 } from "../components/icons";
 import { StatusPill } from "../components/printer";
-import { Banner, Seg, Sheet, timeAgo, toast, Toggle, Topbar } from "../components/ui";
+import { Banner, Seg, Sheet, timeAgo, toast, Toggle, ToggleRow, Topbar } from "../components/ui";
 import { NumberField, TimeWheel } from "../components/controls";
 import { googleState, loadGoogle } from "./settings/pages";
 
@@ -19,6 +19,7 @@ export interface Condition { type: string; value?: number }
 export interface Schedule {
   id: string; name: string; enabled: boolean; time: string | null; days: number[]; once?: string | null;
   sections: Section[]; conditions: Condition[]; next_run: number | null; last_run_at: number | null; last_result: string | null;
+  cut_lines?: boolean; // a dashed cut line between blocks (default), or one continuous print
 }
 interface ListResp { items: Schedule[]; status: { clock_synced: boolean; holiday_mode: boolean; quiet_now: boolean; timezone: string }; sections: Record<string, string>; conditions: Record<string, string> }
 
@@ -351,11 +352,11 @@ function Routine(props: { id: string; meta: ListResp | null; onDone: () => void 
     get<Schedule>(`/api/schedules/${props.id}`).then(setS).catch(props.onDone);
   }, [props.id]);
   const set = (p: Partial<Schedule>) => setS((x) => (x ? { ...x, ...p } : x));
-  const key = JSON.stringify(s?.sections ?? []);
+  const key = JSON.stringify([s?.sections ?? [], s?.cut_lines !== false]);
   useEffect(() => {
     if (!s || !s.sections.length) { setPv(null); return; }
     const t = window.setTimeout(() => {
-      fetch("/api/schedules/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sections: s.sections }) })
+      fetch("/api/schedules/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sections: s.sections, cut_lines: s.cut_lines !== false }) })
         .then((r) => (r.ok ? r.blob() : null)).then((b) => b && setPv(URL.createObjectURL(b))).catch(() => {});
     }, 500);
     return () => window.clearTimeout(t);
@@ -364,7 +365,7 @@ function Routine(props: { id: string; meta: ListResp | null; onDone: () => void 
   const secNames = props.meta?.sections ?? {};
   const condNames = props.meta?.conditions ?? {};
   const body = () => ({ name: s.name, time: s.time, days: s.once ? [] : s.days, once: s.time ? s.once ?? null : null,
-    sections: s.sections, conditions: s.conditions, enabled: s.once ? true : s.enabled });
+    sections: s.sections, conditions: s.conditions, enabled: s.once ? true : s.enabled, cut_lines: s.cut_lines !== false });
   const check = () => {
     if (!s.sections.length) return "Add a block first.";
     if (s.sections.some((x) => x.type === "countdown" && !x.date)) return "Pick a date for the countdown.";
@@ -466,6 +467,12 @@ function Routine(props: { id: string; meta: ListResp | null; onDone: () => void 
       })}
       <button class="add-row" onClick={() => setAdding(true)}><IconPlus class="i" width={18} />Add a block</button>
       {s.sections.some((x) => x.type === "agenda" || x.type === "tasks") && <GoogleHint />}
+      {s.sections.length > 1 && (
+        <div class="glass grp">
+          <ToggleRow pink label="Cut line between blocks" checked={s.cut_lines !== false} onChange={(v) => set({ cut_lines: v })}
+            sub={s.cut_lines !== false ? "A dashed cut line between each block, so you can tear them apart." : "The blocks print as one continuous slip, with no cut lines."} />
+        </div>
+      )}
 
       <span class="sect">When</span>
       <div class="glass card stack">

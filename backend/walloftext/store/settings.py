@@ -21,7 +21,8 @@ DEFAULTS: dict[str, Any] = {
                 "rows_per_s": 60.0, "timing_measured_at": None},  # paper speed (Print timing) and when it was measured  # paper estimate: roll length, calibrated row pitch
     "schedules": {"timezone": "Europe/London", "missed_policy": "late_60",  # late_60 | skip | always | notice
                   "quiet_hours": {"enabled": True, "start": "22:00", "end": "07:30"},
-                  "holiday_mode": False, "daily_limit": 30},
+                  "holiday_mode": False, "daily_limit": 30,
+                  "soon_minutes": 10},  # lights show "scheduled print coming up" this long before (0 = never)
     "history": {"max_items": 200, "max_days": 30},  # 0 = no limit
     "fortunes": {"use_builtin": True},
     # provider: "open-meteo" (free, no key) | "metoffice" (Met Office DataHub; key in secrets.json)
@@ -35,7 +36,7 @@ DEFAULTS: dict[str, Any] = {
     # Optional second panel button: same gestures, its own actions. The 30 s Wi-Fi reset is button 1 only.
     "button2": {"enabled": False, "pin": 27, "single": "random_fortune", "double": "none", "long": "none"},
     "led": {"enabled": True, "pin": 18, "brightness": 60,
-            "patterns": {"idle": "off", "printing": "blink", "message_waiting": "slow_pulse",
+            "patterns": {"idle": "off", "printing": "blink", "message_waiting": "slow_pulse", "schedule_soon": "slow_pulse",
                          "paper_out": "solid", "error": "blink"}},
     # Auxiliary fan (hw/fan.py): "temperature" ramps min→max speed from start_temp to full_temp; "always" = max
     "fan": {"enabled": False, "pin": 12, "mode": "temperature", "start_temp": 55, "full_temp": 70,
@@ -51,6 +52,7 @@ DEFAULTS: dict[str, Any] = {
                  "events": {"idle": {"effect": "off", "colors": ["#39FF88"]},
                             "printing": {"effect": "progress", "colors": ["#39FF88", "#0A3A1E"]},
                             "message_waiting": {"effect": "breathe", "colors": ["#FF2E9A"]},
+                            "schedule_soon": {"effect": "breathe", "colors": ["#3B82F6"]},
                             "paper_out": {"effect": "blink", "colors": ["#FF2E9A", "#000000"]},
                             "error": {"effect": "blink", "colors": ["#FF8A00", "#000000"]},
                             "setup": {"effect": "chase", "colors": ["#3B82F6", "#FFFFFF"]}}},
@@ -72,6 +74,8 @@ DEFAULTS: dict[str, Any] = {
     "logs": {"enabled": True, "keep_days": 14, "max_entries": 5000, "level": "info",
              "categories": {"printing": True, "printer": True, "weather": True, "schedules": True, "messages": True,
                             "buttons": True, "network": True, "settings": False, "system": True}},
+    # Settings › Print design: how every slip ends. end_mark: the "END · TEAR HERE" line under each print.
+    "design": {"end_mark": True},
     "display": {"reduce_motion": False, "reduce_transparency": False, "sounds": False},
     # Scheduled backup to a USB drive: daily | weekly | monthly (the 1st) at `time`; weekly on `weekday` (0 = Mon)
     # Scheduled restart (restarts.py): daily, or weekly on `weekday` (0 = Mon), at `time`

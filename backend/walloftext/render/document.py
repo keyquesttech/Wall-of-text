@@ -40,6 +40,7 @@ PLACEHOLDER = "\u0001"
 PLACEHOLDER_SIZER = "0"
 KIT_BLOCKS = ("slip", "cut", "group")
 END_SPACE = 14  # space between the last block and the end mark
+NO_END_SPACE = 24  # with the end line switched off: blank rows left under the last block
 
 
 # Emoji print from a monochrome emoji font (Noto Emoji, OFL): black outlines suit 1-bit paper.
@@ -145,10 +146,12 @@ class Renderer:
         if len(doc["blocks"]) > 200:
             raise DocumentError("Too many blocks (200 at most).")
         opts = dict(doc.get("options") or {})
-        saver = False
+        saver, end_line = False, True
         if self.settings_get is not None:
             try:
-                saver = bool(self.settings_get()["printer"].get("paper_saver"))
+                st = self.settings_get()
+                saver = bool(st["printer"].get("paper_saver"))
+                end_line = bool((st.get("design") or {}).get("end_mark", True))  # Settings › Print design
             except Exception:
                 saver = False
         if saver:  # paper saver: tighter gaps, no top margin, trailing blank rows trimmed
@@ -190,9 +193,14 @@ class Renderer:
         if opts.get("border"):
             d = ImageDraw.Draw(out)
             d.rectangle([0, 0, WIDTH - 1, out.height - 1], outline=0, width=3)
-        if opts.get("end_mark", True):
+        if opts.get("end_mark", True) and end_line:
             # One end mark per document; copies reprint the whole bitmap, so one per copy (4.7).
             out = with_end_mark(out, 0 if kit_layout else END_SPACE)
+        elif opts.get("end_mark", True) and not saver:
+            # End line switched off: keep a little blank paper so tearing doesn't clip the last line
+            pad = _blank(out.height + (NO_END_SPACE if kit_layout else END_SPACE + NO_END_SPACE))
+            pad.paste(out, (0, 0))
+            out = pad
         arr = np.asarray(out, dtype=bool)
         coverage = 1.0 - float(arr.mean()) if arr.size else 0.0
         if coverage > 0.5:
