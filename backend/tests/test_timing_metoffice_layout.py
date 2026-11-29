@@ -132,9 +132,20 @@ async def test_met_office_fetch_and_bad_key():
         await MetOffice(lambda: None, tz, None, http).forecast(51.5, -0.12, "London")
 
 
-def test_met_office_key_api(client):
+def test_met_office_key_api(client, monkeypatch):
+    from walloftext.sources import metoffice
+    from walloftext.sources.weather import Forecast
+
+    async def fake(self, lat, lon, place, units="C"):
+        if self.api_key() != "abcd1234":
+            raise metoffice.MetOfficeError("The Met Office didn't accept the API key.")
+        return Forecast(place, 10, "Rain", 12, 5, 80, "Rain", provider="metoffice")
+    monkeypatch.setattr(metoffice.MetOffice, "forecast", fake)
     assert client.get("/api/sources/weather/metoffice").json()["has_key"] is False
-    assert client.post("/api/sources/weather/metoffice", json={"api_key": "abcd1234"}).json()["key_end"] == "1234"  # no place yet: saved unchecked
+    r = client.post("/api/sources/weather/metoffice", json={"api_key": "wrong-key"})
+    assert r.status_code == 400 and "didn't accept" in r.json()["message"]
+    r = client.post("/api/sources/weather/metoffice", json={"api_key": "abcd1234"}).json()
+    assert r["key_end"] == "1234" and r["checked"]  # checked against the default place
     assert client.get("/api/sources/weather/metoffice").json()["has_key"]
     assert "abcd1234" not in client.get("/api/settings").text  # never in the settings
     client.patch("/api/settings", json={"weather": {"provider": "metoffice"}})
@@ -172,3 +183,73 @@ def test_two_buttons_reset_needs_both_held(client):
         assert calls == [1, 1]
     finally:
         loop.close()
+
+
+async def test_met_office_down_falls_back_to_open_meteo_and_logs(client):
+    from walloftext.sources.metoffice import MetOffice, MetOfficeError, WeatherSwitch
+    from walloftext.sources.weather import Forecast
+    svc = client.svc
+    src = svc.extras["sources"]
+
+    class OM:
+        async def forecast(self, lat, lon, place, units="C"):
+            return Forecast(place, 9, "Cloudy", 11, 4, 20, "Cloudy")
+
+    class Down(MetOffice):
+        async def forecast(self, lat, lon, place, units="C"):
+            raise MetOfficeError("Too many Met Office requests")
+    src.weather_provider = WeatherSwitch(lambda: "metoffice", OM(), Down(lambda: "k", src.tz, None), src._weather_fallback)
+    f, stale = await src.weather()
+    assert f.provider == "open-meteo" and "Met Office unavailable" in f.note and stale is None
+    entries = svc.extras["eventlog"].list(category="weather")
+    assert any("Met Office unavailable (Too many Met Office requests). Used Open-Meteo instead." == e["message"] for e in entries)
+    assert any(e["level"] == "warning" for e in entries)
+
+
+def test_event_log_settings_and_api(client):
+    svc = client.svc
+    el = svc.extras["eventlog"]
+    svc.log_event("buttons", "Button 1: press.")
+    svc.log_event("settings", "Settings changed: Lights.")  # settings are off by default
+    svc.log_event("weather", "token 123456789:AAbbCCddEEffGGhhIIjjKKllMMnnOOppQQrr leaked")
+    got = client.get("/api/logs").json()["entries"]
+    msgs = [e["message"] for e in got]
+    assert "Button 1: press." in msgs and "Settings changed: Lights." not in msgs
+    assert any("<secret>" in m and "AAbb" not in m for m in msgs)  # tokens never stored
+    client.patch("/api/settings", json={"logs": {"categories": {"buttons": False}}})
+    svc.log_event("buttons", "Button 1: double press.")
+    svc.log_event("buttons", "Button wiring broken.", "error")  # errors are always kept
+    msgs = [e["message"] for e in client.get("/api/logs?category=buttons").json()["entries"]]
+    assert "Button 1: double press." not in msgs and "Button wiring broken." in msgs
+    assert client.get("/api/logs?level=error").json()["entries"][0]["level"] == "error"
+    client.patch("/api/settings", json={"logs": {"level": "warning"}})
+    svc.log_event("printing", "Printed “x”.")
+    assert "Printed “x”." not in [e["message"] for e in client.get("/api/logs").json()["entries"]]
+    # keep days / max entries
+    client.patch("/api/settings", json={"logs": {"level": "info", "max_entries": 3}})
+    for i in range(6):
+        svc.log_event("printer", f"entry {i}")
+    el.prune()
+    assert len(el.list(limit=500)) == 3
+    old = el.clock
+    el.clock = lambda: old() + 30 * 86400  # a month later
+    el.prune()
+    el.clock = old
+    assert el.list(limit=500) == []
+    svc.log_event("printer", "after")
+    text = client.get("/api/logs/download").text
+    assert "after" in text and "INFO" in text
+    assert client.delete("/api/logs").json()["deleted"] >= 1
+    assert [e["message"] for e in client.get("/api/logs").json()["entries"]] == ["The log was cleared."]
+
+
+def test_events_become_log_entries(client):
+    svc = client.svc
+    svc.events.publish("button", {"gesture": "double", "button": 2})
+    svc.events.publish("printer", {"state": "ready"})
+    svc.events.publish("printer", {"state": "paper_out"})
+    svc.events.publish("job", {"id": 7, "state": "failed", "title": "Note", "source": "Manual", "error": "paper_out"})
+    msgs = {e["message"]: e["level"] for e in client.get("/api/logs").json()["entries"]}
+    assert msgs["Button 2: double press."] == "info"
+    assert msgs["The printer is out of paper."] == "warning"
+    assert msgs["“Note” didn't print: out of paper."] == "error"

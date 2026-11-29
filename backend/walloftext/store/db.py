@@ -145,6 +145,19 @@ MIGRATIONS: list[str] = [
                                      WHERE json_extract(value, '$.type') IS NOT 'shopping')
     WHERE EXISTS (SELECT 1 FROM json_each(schedules.sections) WHERE json_extract(value, '$.type') = 'shopping');
     """,
+    # 11: the app's own log (Settings › Logs, store/eventlog.py)
+    """
+    CREATE TABLE event_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts REAL NOT NULL,
+        level TEXT NOT NULL,
+        category TEXT NOT NULL,
+        message TEXT NOT NULL,
+        detail TEXT
+    );
+    CREATE INDEX event_log_ts ON event_log (ts);
+    CREATE INDEX event_log_cat ON event_log (category, id);
+    """,
 ]
 
 

@@ -40,6 +40,8 @@ class Forecast:
     units: str = "C"
     fetched_at: float = 0.0
     data: dict | None = None  # normalised for the print kit (print-templates/samples/weather.json)
+    provider: str = "open-meteo"  # who answered: "open-meteo" | "metoffice"
+    note: str | None = None  # e.g. "Met Office unavailable: used Open-Meteo"
 
     def to_dict(self) -> dict:
         return self.__dict__.copy()

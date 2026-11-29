@@ -82,11 +82,11 @@ Read next:
 - **Schedules:** **New** opens the full editor, with "Start from" chips and Repeat / Once / No set time. Routines are made of blocks. The List is not a block.
 - **Settings**, in six groups:
   - **Printing:** Printer (incl. Print timing: measured paper speed) · Paper roll (roll length, length calibration slip) · Fonts · History (up to forever)
-  - **What it prints:** Weather (Open-Meteo or Met Office DataHub with an API key) · Google Calendar & Tasks · Fortunes (CSV upload, no repeats within a round)
+  - **What it prints:** Weather (default King's Cross, London N1C 4BP; Open-Meteo, or Met Office DataHub with an API key, falling back to Open-Meteo) · Google Calendar & Tasks · Fortunes (CSV upload, no repeats within a round)
   - **Messages:** Waiting for your OK · Guest page · Email · Telegram (connection, people, print style, commands, templates)
   - **Time & schedules:** Schedules (missed-print policy incl. "print a note") · Date & time (NTP or set by hand, time zone)
   - **Hardware:** Buttons (1 and an optional 2) · Lights (panel light and/or LED strip: one-line or mirrored-sides layout, effects per status, colour wheel editor, colour-order test) · Fan
-  - **System:** Wi-Fi · Passwords & access · Backup (incl. USB) · Device (status, scheduled restart, power) · Display
+  - **System:** Wi-Fi · Passwords & access · Backup (incl. USB) · Device (status, scheduled restart, power) · Logs (the app's own log and what it keeps) · Display
 - **Google:**
   - Your own Cloud project with a "Desktop app" client. The user's project is **Internal** (Workspace).
   - Sign-in: paste the client ID and secret, open Google, then paste back the `http://127.0.0.1:53682/?code=…` address. This works because Google allows no redirect to `.local`.
@@ -108,7 +108,7 @@ Read next:
 On the Pi, in `~/Wall_of_text`:
 
 ```bash
-cd backend && ../.venv/bin/python -m pytest -q          # 304 tests, ~70 s
+cd backend && ../.venv/bin/python -m pytest -q          # 308 tests, ~70 s
 cd frontend && PATH=$HOME/.local/node/bin:$PATH npm run build
 tools/smoke/run_server.sh &                              # mock backend on :8099 (fresh data each start; password root)
 .venv/bin/python tools/smoke/smoke.py && .venv/bin/python tools/smoke/a11y.py   # a11y must report 0 serious/critical
@@ -126,7 +126,7 @@ Gotchas:
 - `tools/smoke/run_server.sh` wipes its temp data dir. Start it on its own (background), not chained with `||`, or the shell safety check blocks it. Restart it after backend changes.
 - **Time-of-day traps in tests:** quiet hours default to 22:00–07:30 and dim the strip and hold remote messages; one-off schedules made "30 min from now" sort first near midnight. Tests should switch quiet hours off or pick things by name.
 - Settings are one JSON document merged over `DEFAULTS` (`store/settings.py`): keys not in DEFAULTS are dropped, and lists are replaced whole.
-- DB migrations are a list in `store/db.py`; never remove an applied one. The Pi is at version 10.
+- DB migrations are a list in `store/db.py`; never remove an applied one. The Pi is at version 10 (11 after the event-log deploy).
 - httpx logs are kept at WARNING and a formatter blanks bot tokens (`app.py`), because Telegram URLs contain the token.
 - A full `install.sh` (no flag) factory-resets and forgets the home Wi-Fi. Use `--update`.
 - `gh` isn't signed in, so GitHub settings (Pages and the like) are done by the user in the browser.

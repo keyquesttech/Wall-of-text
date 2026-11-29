@@ -5,10 +5,11 @@ import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, get, send, upload, type FontInfo } from "../../lib/api";
 import { inboxWaiting, jobs, printer, settings, trackJob, wifi } from "../../lib/state";
-import { IconBulb, IconCalendar, IconClock, IconCloud, IconDevice, IconEye, IconFont, IconHistory, IconLock, IconMail, IconPlus, IconPrinter, IconStar, IconTrash, IconFan, IconStrip, IconRoll, IconInbox, IconNote, IconButton, IconBackup, IconAlarm, IconBot, IconWifi } from "../../components/icons";
+import { IconBulb, IconCalendar, IconClock, IconCloud, IconDevice, IconEye, IconFont, IconHistory, IconLock, IconMail, IconPlus, IconPrinter, IconStar, IconTrash, IconFan, IconStrip, IconRoll, IconInbox, IconNote, IconButton, IconBackup, IconAlarm, IconBot, IconWifi, IconLog } from "../../components/icons";
 import { Banner, Chevron, Seg, Sheet, timeAgo, toast, Toggle, ToggleRow, Topbar } from "../../components/ui";
 import { AccessPage, useBack, WifiPage } from "../Settings";
 import { EmailPage, TelegramConnection, TelegramRemove } from "./remote";
+import { LogsPage } from "./logs";
 import { ColourWheel, hsvToRgb, NumberField, rgbToHsv, SelectEl, Slider, TimeField } from "../../components/controls";
 
 export interface SettingsPage {
@@ -464,8 +465,18 @@ const EFFECTS: [string, string][] = [["off", "Off"], ["solid", "Solid"], ["breat
   ["wipe", "Colour wipe"], ["rainbow", "Rainbow"], ["sparkle", "Sparkle"], ["progress", "Print progress"]];
 const STRIP_EVENTS: [string, string][] = [["idle", "Idle"], ["printing", "Printing"], ["message_waiting", "Message waiting"],
   ["paper_out", "Paper out"], ["error", "Printer error / offline"], ["setup", "Wi-Fi setup"]];
-const EFFECT_COLOURS: Record<string, number> = { off: 0, solid: 1, breathe: 1, blink: 2, chase: 3, wipe: 3, rainbow: 0, sparkle: 3, progress: 2 };
-const COLOUR_HINT: Record<string, string[]> = { blink: ["On", "Off"], progress: ["Done", "To go"], sparkle: ["Sparkle", "Base", "Sparkle 2"] };
+/** How many colours each effect takes: [fewest, most]. Mirrors hw/neopixel.py (MAX_COLOURS = 8). */
+const EFFECT_COLOURS: Record<string, [number, number]> = { off: [0, 0], solid: [1, 8], breathe: [1, 8], blink: [1, 8], chase: [1, 8],
+  wipe: [1, 8], rainbow: [0, 0], sparkle: [2, 8], progress: [2, 2] };
+const COLOUR_HINT: Record<string, string[]> = { progress: ["Done", "To go"], sparkle: ["Sparkle", "Base"] };
+const COLOUR_HELP: Record<string, string> = {
+  solid: "Several colours split the strip into equal blocks.", breathe: "Each breath uses the next colour.",
+  blink: "Steps through the colours. One colour blinks on and off.", chase: "The dots cycle through the colours.",
+  wipe: "Each wipe paints the next colour.", sparkle: "Sparkles in every colour but Base, over Base.",
+};
+const NEW_COLOURS = ["#39FF88", "#FF2E9A", "#3B82F6", "#FFC400", "#00FFFF", "#8A00FF", "#FF6A00", "#FFFFFF"];
+const colourHint = (effect: string, i: number, n: number) =>
+  COLOUR_HINT[effect]?.[i] ?? (effect === "sparkle" ? `Sparkle ${i}` : effect === "blink" && n === 2 ? ["On", "Off"][i] : n > 1 ? `Colour ${i + 1}` : "Colour");
 
 // ------------------------------------------------------------ colour editor --
 const PRESETS: [string, string][] = [["#FF0000", "Red"], ["#FF6A00", "Orange"], ["#FFC400", "Yellow"], ["#00FF00", "Green"],
@@ -481,7 +492,7 @@ const fromHex = (h: string): [number, number, number] | null => {
 
 /** Pick a colour: presets, the colour wheel, a hex code or red/green/blue numbers. Nothing is
  *  saved until Save; "Show on strip" lights the real strip with it meanwhile. */
-function ColourSheet(props: { title: string; value: string; onSave: (hex: string) => void; onClose: () => void }) {
+function ColourSheet(props: { title: string; value: string; onSave: (hex: string) => void; onClose: () => void; onRemove?: () => void }) {
   const [rgb, setRgb] = useState<[number, number, number]>(fromHex(props.value) ?? [255, 255, 255]);
   const [hexText, setHexText] = useState(props.value.toUpperCase());
   const [mode, setMode] = useState<"wheel" | "rgb">("wheel");
@@ -557,6 +568,11 @@ function ColourSheet(props: { title: string; value: string; onSave: (hex: string
         <button class="btn grow" onClick={close}>Cancel</button>
         <button class="btn-green grow" disabled={!hexOk} onClick={() => { stopStrip(); props.onSave(hex); }}>Save</button>
       </div>
+      {props.onRemove && (
+        <button class="btn btn-ghost btn-danger block" style="margin-top:8px" onClick={() => { stopStrip(); props.onRemove!(); }}>
+          <IconTrash width={18} />Remove this colour
+        </button>
+      )}
     </Sheet>
   );
 }
@@ -669,7 +685,7 @@ const LIGHT_EVENTS: [string, string][] = [["idle", "Idle"], ["printing", "Printi
 function LightsPage() {
   const back = useBack();
   const [s, patch] = useSettings();
-  const [editing, setEditing] = useState<{ ev: string; label: string; hint: string; i: number; k: number; cols: string[]; value: string } | null>(null);
+  const [editing, setEditing] = useState<{ ev: string; label: string; hint: string; i: number; k: number; cols: string[]; value: string; canRemove: boolean } | null>(null);
   const n = s?.neopixel;
   const [hw, reload] = useHw(!!n?.enabled);
   if (!s) return null;
@@ -777,9 +793,10 @@ function LightsPage() {
           <span class="sect">What the strip shows</span>
           {STRIP_EVENTS.map(([ev, label]) => {
             const e = n.events[ev] ?? { effect: "off", colors: [] };
-            const k = EFFECT_COLOURS[e.effect] ?? 1;
+            const [lo, hi] = EFFECT_COLOURS[e.effect] ?? [1, 1];
             const cols: string[] = [...(e.colors ?? [])];
-            while (cols.length < k) cols.push(["#39ff88", "#000000", "#ff2e9a"][cols.length] ?? "#ffffff");
+            while (cols.length < lo) cols.push(cols.length === 1 && (e.effect === "progress" || e.effect === "sparkle") ? "#0A3A1E" : NEW_COLOURS[cols.length] ?? "#FFFFFF");
+            const k = Math.min(hi, cols.length);
             return (
               <div class="glass grp">
                 <div class="lrow"><span class="grow" style="font-weight:600">{label}</span>
@@ -805,18 +822,29 @@ function LightsPage() {
                   </>
                 )}
                 {k > 0 && (
-                  <div class="lrow" style="gap:14px;flex-wrap:wrap">
-                    <span style="flex:none">Colours</span>
-                    {cols.slice(0, k).map((c, i) => {
-                      const hint = COLOUR_HINT[e.effect]?.[i] ?? (k > 1 ? `Colour ${i + 1}` : "Colour");
-                      return (
-                        <button class="swatchbtn" aria-label={`${label}: ${hint}, ${c.toUpperCase()}. Change`}
-                          onClick={() => setEditing({ ev, label, hint, i, k, cols, value: c })}>
-                          <i style={{ background: c }} />
-                          <span><span class="cap">{hint}</span><span class="mono">{c.toUpperCase()}</span></span>
+                  <div class="lrow col">
+                    <div class="row" style="justify-content:space-between"><span>Colours</span>
+                      {hi > lo && <span class="cap">{k} of up to {hi}</span>}</div>
+                    <div class="swatches">
+                      {cols.slice(0, k).map((c, i) => {
+                        const hint = colourHint(e.effect, i, k);
+                        return (
+                          <button class="swatchbtn" aria-label={`${label}: ${hint}, ${c.toUpperCase()}. Change${k > lo ? " or remove" : ""}`}
+                            onClick={() => setEditing({ ev, label, hint, i, k, cols, value: c, canRemove: k > lo })}>
+                            <i style={{ background: c }} />
+                            <span><span class="cap">{hint}</span><span class="mono">{c.toUpperCase()}</span></span>
+                          </button>
+                        );
+                      })}
+                      {k < hi && (
+                        <button class="swatchadd" aria-label={`${label}: add a colour`}
+                          onClick={() => { const next = [...cols.slice(0, k), NEW_COLOURS.find((x) => !cols.slice(0, k).map((y) => y.toUpperCase()).includes(x)) ?? "#FFFFFF"];
+                            setEvent(ev, { colors: next }).then(() => setEditing({ ev, label, hint: colourHint(e.effect, k, k + 1), i: k, k: k + 1, cols: next, value: next[k], canRemove: true })); }}>
+                          <IconPlus width={18} />Add
                         </button>
-                      );
-                    })}
+                      )}
+                    </div>
+                    {COLOUR_HELP[e.effect] && hi > 1 && <span class="cap">{COLOUR_HELP[e.effect]}</span>}
                   </div>
                 )}
               </div>
@@ -827,6 +855,7 @@ function LightsPage() {
       )}
       {editing && (
         <ColourSheet title={`${editing.label} · ${editing.hint}`} value={editing.value} onClose={() => setEditing(null)}
+          onRemove={editing.canRemove ? () => { const next = editing.cols.slice(0, editing.k).filter((_, j) => j !== editing.i); setEvent(editing.ev, { colors: next }); setEditing(null); toast("Colour removed"); } : undefined}
           onSave={(hex) => { const next = editing.cols.slice(0, editing.k); next[editing.i] = hex; setEvent(editing.ev, { colors: next }); setEditing(null); toast("Colour saved"); }} />
       )}
     </>
@@ -974,6 +1003,8 @@ function WeatherPage() {
         <div class="glass grp">
           <div class="lrow kv-row"><span class="grow">Place</span><span class="meta">{s.weather.place}</span></div>
           {f && <div class="lrow kv-row"><span class="grow">Now</span><span class="meta">{Math.round(f.now_temp)}°{s.weather.units} · {f.now_text}</span></div>}
+          {f && <div class="lrow kv-row"><span class="grow">From</span><span class="meta">{f.provider === "metoffice" ? "Met Office" : "Open-Meteo"}</span></div>}
+          {f?.note && <div class="lrow"><span class="grow cap" style="color:#FFC46B">{f.note}. This is in Settings › Logs.</span></div>}
           {now && !f && <div class="lrow"><span class="grow" style="color:var(--c-pink)">{why ?? "Can't reach the weather service."}</span></div>}
         </div>
       )}
@@ -992,7 +1023,7 @@ function WeatherPage() {
           patch({ weather: { provider: v } });
         }} options={[{ value: "open-meteo", label: "Open-Meteo" }, { value: "metoffice", label: "Met Office" }]} />
         <p class="cap" style="margin:0">{provider === "metoffice"
-          ? "The Met Office's own forecast for your exact spot (DataHub site-specific forecast). Best for the UK."
+          ? "The Met Office's own forecast for your exact spot (DataHub site-specific forecast). Best for the UK. If it can't be reached, Open-Meteo is used instead and that's noted in Settings › Logs."
           : "Free, no account needed. Works anywhere."}</p>
       </div>
       <h2 class="section">Met Office API key</h2>
@@ -1806,5 +1837,6 @@ export const SETTINGS_PAGES: SettingsPage[] = [
   { id: "access", Icon: IconLock, title: "Passwords & access", group: "System", Component: AccessPage },
   { id: "backup", Icon: IconBackup, title: "Backup", group: "System", Component: BackupPage, meta: () => (settings.value?.backup?.usb_enabled ? "USB on" : "") },
   { id: "device", Icon: IconDevice, title: "Device", group: "System", Component: DevicePage, meta: () => (settings.value?.restart?.enabled ? "Restarts on a schedule" : "") },
+  { id: "logs", Icon: IconLog, title: "Logs", group: "System", Component: LogsPage, meta: () => (settings.value?.logs?.enabled === false ? "Off" : `Kept ${settings.value?.logs?.keep_days ? `${settings.value.logs.keep_days} days` : "forever"}`) },
   { id: "display", Icon: IconEye, title: "Display", group: "System", Component: DisplayPage },
 ];

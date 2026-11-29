@@ -45,7 +45,8 @@ class Sources:
             from .metoffice import MetOffice, WeatherSwitch
             om = OpenMeteo(http)
             weather = WeatherSwitch(lambda: self.svc.app_settings.get("weather").get("provider", "open-meteo"), om,
-                                    MetOffice(lambda: self._secrets().get("metoffice").get("api_key"), self.tz, om, http))
+                                    MetOffice(lambda: self._secrets().get("metoffice").get("api_key"), self.tz, om, http),
+                                    self._weather_fallback)
         self.weather_provider = weather
         self._google: GoogleAuth | None = None
         # The old PC-made Tasks token is replaced by the in-app Google sign-in.
@@ -53,6 +54,16 @@ class Sources:
         self._weather_cache: Forecast | None = None
         self._status: dict[str, dict] = {}
         self._drop_ical_links()
+        self._default_place()
+
+    def _default_place(self) -> None:
+        """Once: a printer with no weather place gets the default (King's Cross, London N1C 4BP)."""
+        if self.svc.store.get("weather_default_place_v1"):
+            return
+        self.svc.store.set("weather_default_place_v1", "1")
+        from ..store.settings import DEFAULT_PLACE
+        if self.svc.app_settings.get("weather").get("lat") is None:
+            self.svc.app_settings.patch({"weather": dict(DEFAULT_PLACE)})
 
     def _drop_ical_links(self) -> None:
         """Calendars used to be private iCal links in the settings. They are secrets and no longer
@@ -65,6 +76,12 @@ class Sources:
             raw.pop("calendars", None)
             raw.pop("tasks", None)
             self.svc.store.set(self.svc.app_settings.KEY, json.dumps(raw))
+
+    def _weather_fallback(self, exc: Exception) -> None:
+        from .metoffice import reason
+        log.info("Met Office unavailable (%s): using Open-Meteo", reason(exc))
+        self.svc.log_event("weather", f"Met Office unavailable ({reason(exc)}). Used Open-Meteo instead.", "warning",
+                           once_per=1800)
 
     def _secrets(self):
         from ..remote.secrets import Secrets
@@ -124,9 +141,14 @@ class Sources:
             self._weather_cache = f
             self.svc.store.set("weather_cache", json.dumps(f.to_dict()))
             self._ok("weather")
+            if f.note:
+                self._status["weather"]["message"] = f.note
+            self.svc.log_event("weather", f"Weather for {f.place} from {'the Met Office' if f.provider == 'metoffice' else 'Open-Meteo'}"
+                               f"{' (fallback)' if f.note else ''}.", once_per=900)
             return f, None
         except Exception as exc:
-            log.warning("weather failed: %s", exc)
+            log.info("weather failed: %s", exc)
+            self.svc.log_event("weather", f"Couldn't get the weather: {exc}"[:200], "warning", once_per=1800)
             from .metoffice import MetOfficeError
             self._fail("weather", str(exc) if isinstance(exc, MetOfficeError) else "Can't reach the weather service.")
             cached = self._weather_cache

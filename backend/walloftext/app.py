@@ -19,6 +19,7 @@ from .api import dev as dev_api
 from .api import device as device_api
 from .api import fortunes as fortunes_api
 from .api import google as google_api
+from .api import logs as logs_api
 from .api import printing as printing_api
 from .api import remote as remote_api
 from .api import schedules as schedules_api
@@ -180,6 +181,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     app.include_router(backup_api.router)
     app.include_router(remote_api.router)
     app.include_router(templates_api.router)
+    app.include_router(logs_api.router)
     if s.is_mock:
         app.include_router(dev_api.router)
 

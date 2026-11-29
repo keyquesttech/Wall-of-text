@@ -54,6 +54,16 @@ class Services:
     extras: dict = field(default_factory=dict)
     led_ctl: LedController = None
 
+    def log_event(self, category: str, message: str, level: str = "info", detail: dict | None = None,
+                  once_per: float | None = None) -> None:
+        """Add to Settings › Logs (if that category is switched on)."""
+        el = self.extras.get("eventlog")
+        if el is not None:
+            try:
+                el.add(category, message, level, detail, once_per)
+            except Exception:
+                pass
+
     # ----------------------------------------------------------- printing --
     def print_image(self, img: Image.Image, source: str, title: str, document: dict | None = None,
                     copies: int = 1, held_until: float | None = None, meta: dict | None = None) -> int:
@@ -169,6 +179,17 @@ def build(settings: Settings | None = None, nm=None) -> Services:
                    led=led, system=system, app_settings=app_settings, fonts=fonts,
                    renderer=Renderer(fonts, app_settings.all), queue=queue)
 
+    # The app's own log (Settings › Logs): app events, and the app's warnings and errors
+    from .store.eventlog import EventLog, EventRecorder, LogHandler
+    eventlog = EventLog(store, app_settings.all)
+    svc.extras["eventlog"] = eventlog
+    eventlog.prune()
+    events.listeners.append(EventRecorder(eventlog).on_event)
+    applog = logging.getLogger("walloftext")
+    for h in [h for h in applog.handlers if isinstance(h, LogHandler)]:
+        applog.removeHandler(h)  # one per process (tests build many)
+    applog.addHandler(LogHandler(eventlog))
+    queue.prune_hooks.append(eventlog.prune)
     svc.led_ctl = LedController(led, app_settings.all)
     events.listeners.append(svc.led_ctl.on_event)
     app_settings.listeners.append(lambda merged: events.publish("settings", merged))

@@ -65,3 +65,4 @@ export const IconNote = (p: P) => (<svg {...base} {...p}><path d="M5 4h14v11l-5 
 export const IconButton = (p: P) => (<svg {...base} {...p}><ellipse cx="12" cy="15" rx="8" ry="3.5" /><path d="M6 13.5V11c0-2 2.7-3.5 6-3.5s6 1.5 6 3.5v2.5" /><path d="M12 3v2" /></svg>);
 export const IconBackup = (p: P) => (<svg {...base} {...p}><path d="M12 4v10M8 10l4 4 4-4" /><path d="M4 15v4h16v-4" /></svg>);
 export const IconBot = (p: P) => (<svg {...base} {...p}><rect x="4" y="8" width="16" height="11" rx="3" /><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16h5" /></svg>);
+export const IconLog = (p: P) => (<svg {...base} {...p}><rect x="4" y="3" width="16" height="18" rx="2.5" /><path d="M8 8h8M8 12h8M8 16h5" /><circle cx="17" cy="16" r=".6" /></svg>);

@@ -121,9 +121,10 @@ def test_spa_fallback_and_assets_need_sign_in(c, settings, tmp_path):
 
 
 def test_settings_can_reset_nullable_fields(c):
-    c.patch("/api/settings", json={"weather": {"place": "X", "lat": 1.5, "lon": 2.5}})
-    w = c.patch("/api/settings", json={"weather": {"place": "", "lat": None, "lon": None}}).json()["weather"]
-    assert w == {"place": "", "lat": None, "lon": None, "units": "C", "provider": "open-meteo"}
+    assert c.get("/api/settings").json()["weather"]["place"] == "King's Cross, London N1C 4BP"  # the default place
+    c.patch("/api/settings", json={"printer": {"timing_measured_at": 1700000000}})
+    p = c.patch("/api/settings", json={"printer": {"timing_measured_at": None}}).json()["printer"]
+    assert p["timing_measured_at"] is None
     # non-nullable fields ignore null and wrong types
     p = c.patch("/api/settings", json={"printer": {"darkness": None, "extra_feed": "x"}}).json()["printer"]
     assert p["darkness"] == 120 and p["extra_feed"] == 0

@@ -284,6 +284,13 @@ class Scheduler:
     def _result(self, sid: str, state: str, msg: str = "") -> None:
         self.svc.store.conn().execute("UPDATE schedules SET last_result=?, last_run_at=? WHERE id=?",
                                       (json.dumps({"state": state, "message": msg}), self.clock(), sid))
+        s = self.get(sid)
+        name = s["name"] if s else "A schedule"
+        text = {"printed": f"Schedule “{name}” printed{' late' if msg == 'Late' else ''}.",
+                "held": f"Schedule “{name}” is waiting for quiet hours to end.",
+                "skipped": f"Schedule “{name}” skipped: {msg}",
+                "missed": f"Schedule “{name}” missed: {msg}"}.get(state, f"Schedule “{name}”: {state}.")
+        self.svc.log_event("schedules", text, "warning" if state == "missed" else "info", {"schedule": sid})
 
     def hold_until(self, now: datetime | None = None) -> float | None:
         """If quiet hours are on now, the epoch they end; else None. Used by guest and remote prints too."""

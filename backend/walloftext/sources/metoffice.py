@@ -227,7 +227,7 @@ class MetOffice:
             today_max=at0("temperature_2m_max"), today_min=at0("temperature_2m_min"),
             rain_chance=int(at0("precipitation_probability_max") or 0),
             today_text=WMO.get(at0("weather_code", 3), ("—", ""))[0],
-            hourly=hourly_pts, units=units, fetched_at=time.time(),
+            hourly=hourly_pts, units=units, fetched_at=time.time(), provider="metoffice",
             data=normalise(d, place, units),
         )
 
@@ -235,14 +235,36 @@ class MetOffice:
 class WeatherSwitch:
     """Picks Open-Meteo or the Met Office from Settings › Weather on every call."""
 
-    def __init__(self, provider: Callable[[], str], open_meteo, met_office: MetOffice):
+    def __init__(self, provider: Callable[[], str], open_meteo, met_office: MetOffice,
+                 on_fallback: Callable[[Exception], None] | None = None):
         self.provider, self.open_meteo, self.met_office = provider, open_meteo, met_office
-
-    def _p(self):
-        return self.met_office if self.provider() == "metoffice" else self.open_meteo
+        self.on_fallback = on_fallback or (lambda exc: None)
 
     async def geocode(self, place: str) -> dict | None:
         return await self.open_meteo.geocode(place)
 
     async def forecast(self, lat: float, lon: float, place: str, units: str = "C") -> Forecast:
-        return await self._p().forecast(lat, lon, place, units)
+        """The Met Office when chosen; if it can't answer (down, key refused, limit reached), Open-Meteo
+        instead, so the slip still prints. `on_fallback` records why (Settings › Logs)."""
+        if self.provider() != "metoffice":
+            return await self.open_meteo.forecast(lat, lon, place, units)
+        try:
+            return await self.met_office.forecast(lat, lon, place, units)
+        except Exception as exc:
+            self.on_fallback(exc)
+            f = await self.open_meteo.forecast(lat, lon, place, units)
+            f.note = f"Met Office unavailable ({reason(exc)}): used Open-Meteo"
+            return f
+
+
+def reason(exc: Exception) -> str:
+    """A short, plain reason for a failed Met Office request."""
+    if isinstance(exc, MetOfficeError):
+        return str(exc).rstrip(".")
+    if isinstance(exc, httpx.TimeoutException):
+        return "no answer in time"
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"error {exc.response.status_code}"
+    if isinstance(exc, httpx.HTTPError):
+        return "can't connect"
+    return type(exc).__name__

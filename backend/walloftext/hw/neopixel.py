@@ -29,6 +29,7 @@ SPI_HZ = 2_400_000
 MAX_LEDS = 450  # 9 SPI bytes per LED in one 4096-byte spidev transfer
 RESET_BYTES = 15  # > 50 µs low at 2.4 MHz
 FPS = 30
+MAX_COLOURS = 8  # colours per effect (Settings › Lights: add or remove)
 
 # byte → 3 SPI bytes: each of the 8 bits becomes 1→110 or 0→100 (24 bits)
 _LUT = np.zeros((256, 3), dtype=np.uint8)
@@ -101,12 +102,17 @@ def render(effect: str, colors: list[tuple[int, int, int]], n: int, t: float,
     if effect == "off":
         return [off] * n
     if effect == "solid":
-        return [c0] * n
+        # several colours: the strip is split into equal blocks, one per colour
+        cols = colors or [c0]
+        return [cols[min(len(cols) - 1, i * len(cols) // n)] for i in range(n)]
     if effect == "breathe":
-        k = 0.08 + 0.92 * (0.5 - 0.5 * math.cos(2 * math.pi * t * rate / 4))
-        return [_scale(c0, k)] * n
+        cols = colors or [c0]
+        phase = t * rate / 4
+        k = 0.08 + 0.92 * (0.5 - 0.5 * math.cos(2 * math.pi * phase))
+        return [_scale(cols[int(phase) % len(cols)], k)] * n  # each breath in the next colour
     if effect == "blink":
-        return [c0 if (t * rate) % 1 < 0.5 else c1] * n
+        cols = colors if len(colors) > 1 else [c0, off]
+        return [cols[int(t * rate * 2) % len(cols)]] * n  # steps through the colours
     if effect == "chase":
         step = int(t * rate * 6)
         cols = colors or [c0]
@@ -268,7 +274,7 @@ class NeoPixelController:
         previewing = bool(self.preview and self.clock() < self.preview[1])
         if self._is_quiet() and not previewing:
             bright *= max(0, min(100, int(c.get("quiet_brightness", 10)))) / 100
-        colors = [hex_rgb(x) for x in (e.get("colors") or ["#ffffff"])][:3]
+        colors = [hex_rgb(x) for x in (e.get("colors") or ["#ffffff"])][:MAX_COLOURS]
         scfg = c.get("strips") or []
         prog = self._progress_at(t, previewing)
         style, pulse = c.get("progress_style", "smooth"), bool(c.get("progress_pulse", True))

@@ -45,6 +45,7 @@ class PrintQueue:
         self.events = events
         self.settings_get = settings_get
         self.clock = clock
+        self.prune_hooks: list = []  # hourly housekeeping (the event log)
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._cancel_ids: set[int] = set()
@@ -309,6 +310,11 @@ class PrintQueue:
             try:
                 if self.clock() - last_prune > 3600:
                     self.prune()
+                    for cb in self.prune_hooks:
+                        try:
+                            cb()
+                        except Exception:
+                            log.exception("prune hook failed")
                     last_prune = self.clock()
                 self.release_held()
                 st = self.status()

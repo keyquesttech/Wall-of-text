@@ -244,3 +244,13 @@ def test_second_button(client):
     assert client.get("/api/hw").json()["button2"]["on"]
     assert client.post("/api/dev/button", json={"gesture": "single", "button": 2}).status_code == 200
     assert client.post("/api/dev/button", json={"gesture": "single", "button": 3}).status_code == 422
+
+
+def test_effects_with_more_colours():
+    r, g, b = (255, 0, 0), (0, 255, 0), (0, 0, 255)
+    assert render("solid", [r, g, b], 6, 0) == [r, r, g, g, b, b]  # one block per colour
+    seen = {tuple(render("blink", [r, g, b], 1, t / 10, speed=50)[0]) for t in range(40)}
+    assert seen == {r, g, b}  # blink steps through every colour
+    assert render("blink", [r], 1, 0, speed=50)[0] == r and (0, 0, 0) in {render("blink", [r], 1, t / 10)[0] for t in range(20)}
+    chase = {p for t in range(30) for p in render("chase", [r, g, b, (9, 9, 9)], 12, t / 10)}
+    assert {r, g, b, (9, 9, 9)} <= chase

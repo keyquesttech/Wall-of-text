@@ -63,12 +63,14 @@ async def post_note(body: NoteBody, request: Request):
     sched = svc.extras["scheduler"]
     if g["mode"] == "approve":
         svc.extras["inbox"].add("Guest", body.name.strip() or "Guest", "guest", title, doc, text[:200])
+        svc.log_event("messages", f"Guest note from {body.name.strip() or 'a guest'} is waiting for your OK.")
         return {"ok": True, "status": "waiting", "message": "Sent. It prints once it's approved."}
     if sched.over_daily_limit():
         return JSONResponse({"error": "limit", "message": "The printer has reached its daily limit. Try tomorrow."},
                             status_code=429)
     held = sched.hold_until()
     svc.print_document(doc, "Guest", title, held_until=held)
+    svc.log_event("messages", f"Guest note from {body.name.strip() or 'a guest'} {'will print when quiet hours end' if held else 'is printing'}.")
     return {"ok": True, "status": "held" if held else "printing",
             "message": "Sent. It prints when quiet hours end." if held else "Printing now."}
 

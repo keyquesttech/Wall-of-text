@@ -11,6 +11,8 @@ from typing import Any
 
 from .db import Store
 
+DEFAULT_PLACE = {"place": "King's Cross, London N1C 4BP", "lat": 51.5348, "lon": -0.125}
+
 DEFAULTS: dict[str, Any] = {
     "printer": {"darkness": 120, "speed": "normal", "band_rows": 24, "extra_feed": 0, "paper_saver": False,
                 "rotate_180": True,
@@ -23,7 +25,9 @@ DEFAULTS: dict[str, Any] = {
     "history": {"max_items": 200, "max_days": 30},  # 0 = no limit
     "fortunes": {"use_builtin": True},
     # provider: "open-meteo" (free, no key) | "metoffice" (Met Office DataHub; key in secrets.json)
-    "weather": {"place": "", "lat": None, "lon": None, "units": "C", "provider": "open-meteo"},
+    # Default place: King's Cross, London N1C 4BP (changed in Settings › Weather).
+    "weather": {"place": DEFAULT_PLACE["place"], "lat": DEFAULT_PLACE["lat"], "lon": DEFAULT_PLACE["lon"],
+                "units": "C", "provider": "open-meteo"},
     # Google Calendar and Tasks (sources/google.py). Empty = the main calendar / the first task list.
     "google": {"calendars": [], "task_lists": []},  # calendars: [{id, name}], task_lists: [id]
     # GPIO numbers are BCM (GPIO17 = header pin 11). Each device can be switched off.
@@ -63,6 +67,11 @@ DEFAULTS: dict[str, Any] = {
                                "style": "big", "size": "XL"}],
                  "templates": [{"name": "Shopping", "text": "Shopping:\n- \n- \n- "},
                                {"name": "Dinner", "text": "Back at  . Dinner: "}]},
+    # Settings › Logs (store/eventlog.py): what the app's own log keeps, and for how long (0 = no limit).
+    # level: the lowest level kept (info | warning | error). Errors are kept in every category.
+    "logs": {"enabled": True, "keep_days": 14, "max_entries": 5000, "level": "info",
+             "categories": {"printing": True, "printer": True, "weather": True, "schedules": True, "messages": True,
+                            "buttons": True, "network": True, "settings": False, "system": True}},
     "display": {"reduce_motion": False, "reduce_transparency": False, "sounds": False},
     # Scheduled backup to a USB drive: daily | weekly | monthly (the 1st) at `time`; weekly on `weekday` (0 = Mon)
     # Scheduled restart (restarts.py): daily, or weekly on `weekday` (0 = Mon), at `time`

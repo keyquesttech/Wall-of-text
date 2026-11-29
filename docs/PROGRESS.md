@@ -1,5 +1,21 @@
 # Progress
 
+## 29 Nov 2026 (night): Logs page, effect colours, Met Office fallback, default place
+- **Settings › Logs** (System): the app's own plain-English log (`store/eventlog.py`, DB migration 11
+  `event_log`). Categories: prints, printer, weather, schedules, messages, buttons, Wi-Fi, settings
+  changes (off by default) and the app's own warnings/errors (a logging handler on `walloftext.*`).
+  Filter by category/level, search, show older, download as text, clear. "What's kept": on/off,
+  keep for N days, at most N entries (pruned hourly), lowest level, and each category on/off.
+  Errors are kept in every category. Tokens and long key-like strings are blanked before saving.
+- **LED strip colours**: add (+ Add) or remove (in the colour sheet) colours per effect, up to 8.
+  Solid splits the strip into blocks, Breathe and Blink step through the colours, Chase and Wipe
+  cycle them, Sparkle uses every colour but Base. Print progress stays Done / To go.
+- **Met Office fallback**: if the Met Office can't answer (down, key refused, limit reached), the
+  forecast comes from Open-Meteo instead, the Weather page says so, and Logs gets a warning (at
+  most every 30 min).
+- **Default weather place**: King's Cross, London N1C 4BP (51.5348, -0.125). Set once on printers
+  that had no place yet.
+
 ## 29 Nov 2026 (later): print timing, Met Office, strip layouts, two-button reset
 - **Print timing** (Settings › Printer): prints a ~15 cm timing slip (`timing` template); you tap
   "Paper stopped" and the time since it started gives the real paper speed (`printer.rows_per_s`,

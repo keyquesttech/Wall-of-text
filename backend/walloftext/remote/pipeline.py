@@ -164,6 +164,8 @@ class Pipeline:
         if sender is None or (msg.channel == "email" and not msg.authenticated):
             self.mark_seen(msg, "blocked")
             log.info("remote: dropped message from an unknown %s sender", msg.channel)
+            self.svc.log_event("messages", f"Blocked a {CHANNEL_LABEL.get(msg.channel, msg.channel)} message from someone not on the list.",
+                               "warning")
             self.svc.events.publish("remote", {"blocked_week": self.blocked_count()})
             return "blocked"
         bot = self._bot_capable(adapter)
@@ -183,6 +185,15 @@ class Pipeline:
 
     async def deliver(self, msg: InboundMessage, sender: dict, opts: dict | None = None, adapter=None) -> str:
         """After the checks: approval, daily limit, quiet hours, print, acknowledgement."""
+        out = await self._deliver(msg, sender, opts, adapter)
+        via = CHANNEL_LABEL.get(msg.channel, msg.channel)
+        text = {"waiting": "is waiting for your OK", "limit": "wasn't printed: daily limit reached",
+                "held": "will print when quiet hours end", "queued": "is queued (printer not ready)",
+                "printed": "is printing"}.get(out, out)
+        self.svc.log_event("messages", f"{via} message from {sender['name']} {text}.", "warning" if out == "limit" else "info")
+        return out
+
+    async def _deliver(self, msg: InboundMessage, sender: dict, opts: dict | None = None, adapter=None) -> str:
         doc = self.document(msg, sender["name"], opts)
         title = f"From {sender['name']}" + (f": {msg.subject[:40]}" if msg.subject else "")
         meta = {"channel": msg.channel, "sender": sender["id"]}
