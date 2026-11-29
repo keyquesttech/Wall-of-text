@@ -72,6 +72,14 @@ export function StatusSheet() {
   );
 }
 
+/** " · 12 s left" from the measured paper speed (Settings › Printer › Print timing). */
+function secondsLeft(id: number, pct: number): string {
+  const a = printer.value?.active;
+  if (!a || a.id !== id || !a.total_s || pct >= 100) return "";
+  const s = Math.max(1, Math.round(a.total_s * (100 - pct) / 100));
+  return ` · ${s < 60 ? `${s} s` : `${Math.round(s / 60)} min`} left`;
+}
+
 export function QueueCard({ job }: { job: Job }) {
   const pct = jobProgress(job.id);
   const active = job.state === "printing";
@@ -80,7 +88,7 @@ export function QueueCard({ job }: { job: Job }) {
       <div class="grow stack" style="gap:6px">
         <div class="row" style="justify-content:space-between">
           <span class="h3" style="font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{job.title}</span>
-          {active && <span class="num" style="font-size:13px;font-weight:700;color:var(--green)">Printing {pct}%</span>}
+          {active && <span class="num" style="font-size:13px;font-weight:700;color:var(--green)">Printing {pct}%{secondsLeft(job.id, pct)}</span>}
         </div>
         {active && <div class="bar"><i style={{ width: `${pct}%` }} /></div>}
         <span class="cap" style="font-size:12px">{active ? job.source : job.state === "held" ? "Held for quiet hours" : "Next in line"} · {job.source}</span>

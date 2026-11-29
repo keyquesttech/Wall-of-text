@@ -49,7 +49,7 @@ export interface PrinterStatus {
   paper_left_m?: number;
   queue_length: number;
   held: number;
-  active: { id: number; progress: number } | null;
+  active: { id: number; progress: number; total_s?: number; seconds_left?: number } | null;
 }
 
 export interface WifiStatus {

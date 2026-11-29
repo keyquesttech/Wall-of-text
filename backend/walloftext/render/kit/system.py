@@ -172,6 +172,29 @@ def calibration(data: dict, now: datetime) -> list:
     ]
 
 
+TIMING_ROWS = 1200  # ~20 s of paper at the usual speed: long enough that a late tap barely matters
+
+
+def timing(data: dict, now: datetime) -> list:
+    """Print-time calibration: a long slip of known length. Tap "Paper stopped" when it stops."""
+    def draw(c, x, y, w, h, ink):
+        c.rect(x, y, x + 2, y + TIMING_ROWS, ink)
+        c.rect(x + w - 2, y, x + w, y + TIMING_ROWS, ink)
+        for r in range(0, TIMING_ROWS + 1, 60):
+            c.rect(x, y + r, x + (w if r % 300 == 0 else 40), y + r + 2, ink)
+            c.rect(x + w - 40, y + r, x + w, y + r + 2, ink)
+        for k, r in enumerate(range(150, TIMING_ROWS, 300)):
+            Text("KEEP WATCHING" if k % 2 == 0 else "TAP WHEN IT STOPS", T.PX_B, align="center").draw(
+                c, x + 50, y + r - 8, w - 100, T.PX.lh, ink)
+
+    return [
+        Header("PRINTER", dt_label(now)),
+        Band(Text("PRINT TIMING", T.T_L, align="center"), (8, 8, 8, 8)),
+        Text("Tap Paper stopped in the app the moment the paper stops moving.", T.T_S, align="center"),
+        Custom(TIMING_ROWS + 2, draw),
+    ]
+
+
 def date_slip(data: dict, now: datetime) -> list:
     return [Header("TODAY", dt_label(now)), Text(f"{now:%A}".upper(), T.T_XL),
             Text(f"{now.day} {now:%B %Y}", T.T_L).m(-6)]

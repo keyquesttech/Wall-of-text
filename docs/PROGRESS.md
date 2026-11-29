@@ -1,5 +1,23 @@
 # Progress
 
+## 29 Nov 2026 (later): print timing, Met Office, strip layouts, two-button reset
+- **Print timing** (Settings › Printer): prints a ~15 cm timing slip (`timing` template); you tap
+  "Paper stopped" and the time since it started gives the real paper speed (`printer.rows_per_s`,
+  minus 0.35 s for the tap). The driver's progress, the queue's "N s left", the LED strip progress
+  bar, the panel light and the "printed" notices all follow it. "Use the standard speed" resets it.
+- **Met Office** weather (Settings › Weather › Forecast from): DataHub site-specific hourly + daily
+  forecasts (`sources/metoffice.py`), converted to the Open-Meteo shape so every slip prints the
+  same. The API key is checked against a real forecast, then kept in secrets.json ("metoffice").
+  Sunrise/sunset are worked out locally. Place search stays on Open-Meteo.
+- **LED strip layouts** (Settings › Lights): per strip "One line" or "Two mirrored sides" (side 1 =
+  LEDs 1-split, side 2 copies it, optionally running the other way). E.g. 48 LEDs, split 24,
+  reversed: LEDs 1 and 48 light first, up to 24 and 25. Print progress: "One LED at a time" or
+  "Smooth", and an optional glowing front LED.
+- The live preview shows every strip, split into its sides; a strip that can't start (SPI1 off,
+  pin clash) still shows, marked "not connected", and strip numbers stay matched to the settings.
+- **Two buttons**: the 30 s Wi-Fi reset then needs both buttons held together (one alone is a long
+  press); the light's triple blink only shows when both are held. With one button it's unchanged.
+
 ## 29 Nov 2026: controls, popups, Lights page, second button, progress bar
 - New shared controls in `frontend/src/components/controls.tsx`, used everywhere:
   - **Slider**: tap or drag anywhere on it (not only on the thumb), live value while dragging and

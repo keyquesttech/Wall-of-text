@@ -15,13 +15,15 @@ DEFAULTS: dict[str, Any] = {
     "printer": {"darkness": 120, "speed": "normal", "band_rows": 24, "extra_feed": 0, "paper_saver": False,
                 "rotate_180": True,
                 "default_font": "mono", "default_size": "M", "cut_lines": 3,
-                "roll_length_m": 10.0, "mm_per_row": 0.125},  # paper estimate: roll length, calibrated row pitch
+                "roll_length_m": 10.0, "mm_per_row": 0.125,
+                "rows_per_s": 60.0, "timing_measured_at": None},  # paper speed (Print timing) and when it was measured  # paper estimate: roll length, calibrated row pitch
     "schedules": {"timezone": "Europe/London", "missed_policy": "late_60",  # late_60 | skip | always | notice
                   "quiet_hours": {"enabled": True, "start": "22:00", "end": "07:30"},
                   "holiday_mode": False, "daily_limit": 30},
     "history": {"max_items": 200, "max_days": 30},  # 0 = no limit
     "fortunes": {"use_builtin": True},
-    "weather": {"place": "", "lat": None, "lon": None, "units": "C"},
+    # provider: "open-meteo" (free, no key) | "metoffice" (Met Office DataHub; key in secrets.json)
+    "weather": {"place": "", "lat": None, "lon": None, "units": "C", "provider": "open-meteo"},
     # Google Calendar and Tasks (sources/google.py). Empty = the main calendar / the first task list.
     "google": {"calendars": [], "task_lists": []},  # calendars: [{id, name}], task_lists: [id]
     # GPIO numbers are BCM (GPIO17 = header pin 11). Each device can be switched off.
@@ -36,8 +38,12 @@ DEFAULTS: dict[str, Any] = {
             "min_speed": 30, "max_speed": 100, "frequency": 1000, "invert": False,
             "control": "pwm"},  # "pwm" (speed control) | "onoff" (no PWM: relay, simple switch)
     # WS2812 strips (hw/neopixel.py) on an SPI data pin: GPIO10 or GPIO20
-    "neopixel": {"enabled": False, "strips": [{"pin": 10, "count": 30, "reverse": False}], "order": "GRB",
+    # Each strip: layout "line" (one run, `reverse` flips it) or "mirror" (two sides: LEDs 1-split and
+    # the rest; side 2 copies side 1, running the other way if `mirror_reverse`).
+    "neopixel": {"enabled": False, "strips": [{"pin": 10, "count": 30, "reverse": False, "layout": "line",
+                                               "split": 15, "mirror_reverse": True}], "order": "GRB",
                  "brightness": 40, "quiet_brightness": 10, "speed": 50,
+                 "progress_style": "smooth", "progress_pulse": True,  # print progress: "smooth" | "step"
                  "events": {"idle": {"effect": "off", "colors": ["#39FF88"]},
                             "printing": {"effect": "progress", "colors": ["#39FF88", "#0A3A1E"]},
                             "message_waiting": {"effect": "breathe", "colors": ["#FF2E9A"]},

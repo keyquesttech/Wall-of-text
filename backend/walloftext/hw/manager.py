@@ -103,6 +103,7 @@ class Hardware:
             return {k: c.get(k) for k in ("enabled", "pin", "frequency", "invert", "control")}
         return {"enabled": c.get("enabled"), "order": c.get("order"),
                 "strips": [{k: s.get(k) for k in ("pin", "count")} for s in c.get("strips") or []]}
+        # (layout, split and directions are read on every frame: no rebuild needed)
 
     def _build_button(self, c: dict, bad: dict) -> None:
         self.button = self._make_button("button", c, bad, c.get("enabled", True), 17, self.detector, self.button)
@@ -173,20 +174,23 @@ class Hardware:
             self.errors.pop(k)
         if not c.get("enabled"):
             return
+        # A strip that can't start still gets a stand-in, so the page's preview shows every strip
+        # and strip numbers keep matching the settings.
         strips = []
         for i, s in enumerate(c.get("strips") or []):
+            pin, count = int(s.get("pin", 10)), int(s.get("count", 30))
             if f"strip{i}" in bad:
                 self.errors[f"strip{i}"] = bad[f"strip{i}"]
+                strips.append(Strip(pin, count, c.get("order", "GRB")))
                 continue
-            pin, count = int(s.get("pin", 10)), int(s.get("count", 30))
             try:
                 strips.append(SpiStrip(pin, count, c.get("order", "GRB")) if self.real else Strip(pin, count, c.get("order", "GRB")))
             except Exception as exc:
                 log.warning("LED strip %d unavailable: %s", i + 1, exc)
                 self.errors[f"strip{i}"] = str(exc)[:200]
+                strips.append(Strip(pin, count, c.get("order", "GRB")))
         if not strips:
-            if not c.get("strips"):
-                self.errors["neopixel"] = "Add a strip first."
+            self.errors["neopixel"] = "Add a strip first."
             return
 
         def quiet() -> bool:

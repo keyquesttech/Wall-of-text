@@ -87,8 +87,11 @@ def _scale(c: tuple[int, int, int], k: float) -> tuple[int, int, int]:
 
 
 def render(effect: str, colors: list[tuple[int, int, int]], n: int, t: float,
-           speed: float = 50, progress: float = 0.0, seed: int = 0) -> list[tuple[int, int, int]]:
-    """One frame: n RGB tuples for `effect` at time t (seconds). speed 1-100."""
+           speed: float = 50, progress: float = 0.0, seed: int = 0,
+           style: str = "smooth", pulse: bool = True) -> list[tuple[int, int, int]]:
+    """One frame: n RGB tuples for `effect` at time t (seconds). speed 1-100.
+    Print progress `style`: "smooth" (the next LED fades in) or "step" (whole LEDs, one at a time);
+    `pulse` makes the LED at the front of the bar glow gently."""
     if n <= 0:
         return []
     c0 = colors[0] if colors else (255, 255, 255)
@@ -130,21 +133,45 @@ def render(effect: str, colors: list[tuple[int, int, int]], n: int, t: float,
         # The LED at the front of the bar fades in, so the bar moves smoothly rather than in jumps,
         # and glows a little brighter than the rest so you can see where it is.
         lit = max(0.0, min(1.0, progress)) * n
-        full = int(lit)
+        full = int(lit + 1e-9)
+        frac = 0.0 if style == "step" else lit - full
         head_glow = 0.75 + 0.25 * (0.5 + 0.5 * math.sin(2 * math.pi * t * 1.5))
         out = []
         for i in range(n):
             if i < full:
                 out.append(c0)
             elif i == full and lit < n:
-                frac = lit - full
-                # blend from the "to go" colour to the "done" colour, with a gentle pulse
-                k = max(frac, 0.35 * head_glow) if lit > 0 else 0.0
+                # the next LED: blends from the "to go" colour towards "done" (smooth), and glows
+                k = frac
+                if pulse and lit > 0:
+                    k = max(k, 0.35 * head_glow)
                 out.append(tuple(int(c1[j] + (c0[j] - c1[j]) * k) for j in range(3)))
             else:
                 out.append(c1)
         return out
     return [off] * n
+
+
+def layout_frame(effect_px: Callable[[int], list[tuple[int, int, int]]], scfg: dict, count: int) -> list[tuple[int, int, int]]:
+    """Map an effect onto a strip's LEDs, as set up in Settings › Lights.
+
+    "line": the effect runs along the whole strip (from LED 1, or from the last LED if reversed).
+    "mirror": the strip has two sides, LEDs 1-split and split+1-count. The effect runs along side 1
+    and side 2 copies it; with `mirror_reverse` side 2 runs the other way (a strip folded or
+    wrapped round, where the last LED sits next to LED 1). E.g. 48 LEDs, split 24, reversed:
+    LEDs 1 and 48 light first, then 2 and 47, up to 24 and 25."""
+    if scfg.get("layout") == "mirror" and count >= 2:
+        n1 = max(1, min(count - 1, int(scfg.get("split") or count // 2)))
+        n2 = count - n1
+        v = effect_px(n1)
+        if scfg.get("reverse"):
+            v = v[::-1]
+        side2 = v[:] if n2 == n1 else [v[round(j * (n1 - 1) / max(1, n2 - 1))] for j in range(n2)]
+        if scfg.get("mirror_reverse", True):
+            side2 = side2[::-1]
+        return v + side2
+    px = effect_px(count)
+    return px[::-1] if scfg.get("reverse") else px
 
 
 class Strip:
@@ -244,11 +271,12 @@ class NeoPixelController:
         colors = [hex_rgb(x) for x in (e.get("colors") or ["#ffffff"])][:3]
         scfg = c.get("strips") or []
         prog = self._progress_at(t, previewing)
+        style, pulse = c.get("progress_style", "smooth"), bool(c.get("progress_pulse", True))
         out = []
         for i, s in enumerate(self.strips):
-            px = render(e.get("effect", "off"), colors, s.count, t, float(c.get("speed", 50)), prog, seed=i)
-            reverse = bool(scfg[i].get("reverse")) if i < len(scfg) else False
-            out.append(px[::-1] if reverse else px)
+            fx = lambda n, i=i: render(e.get("effect", "off"), colors, n, t, float(c.get("speed", 50)), prog,  # noqa: E731
+                                       seed=i, style=style, pulse=pulse)
+            out.append(layout_frame(fx, scfg[i] if i < len(scfg) else {}, s.count))
         return out, bright
 
     def _progress_at(self, t: float, previewing: bool) -> float:

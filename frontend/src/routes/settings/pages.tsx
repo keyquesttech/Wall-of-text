@@ -4,7 +4,7 @@ import type { FunctionComponent } from "preact";
 import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, get, send, upload, type FontInfo } from "../../lib/api";
-import { inboxWaiting, printer, settings, wifi } from "../../lib/state";
+import { inboxWaiting, jobs, printer, settings, trackJob, wifi } from "../../lib/state";
 import { IconBulb, IconCalendar, IconClock, IconCloud, IconDevice, IconEye, IconFont, IconHistory, IconLock, IconMail, IconPlus, IconPrinter, IconStar, IconTrash, IconFan, IconStrip, IconRoll, IconInbox, IconNote, IconButton, IconBackup, IconAlarm, IconBot, IconWifi } from "../../components/icons";
 import { Banner, Chevron, Seg, Sheet, timeAgo, toast, Toggle, ToggleRow, Topbar } from "../../components/ui";
 import { AccessPage, useBack, WifiPage } from "../Settings";
@@ -57,6 +57,82 @@ function PrinterPage() {
         <button class="lrow" onClick={() => api.testPage().then(() => toast("Printing a test page"))}>Print a test page</button>
       </div>
       <p class="dim tiny" style="margin:8px 6px">The test page shows the darkness and speed, a ruler and grey tones.</p>
+      <PrintTiming rowsPerS={p.rows_per_s ?? 60} measuredAt={p.timing_measured_at ?? null} />
+    </>
+  );
+}
+
+/** Print timing: print a long slip, tap when the paper stops; the time gives the real paper speed,
+ *  which drives the progress bar, the "s left" readout, the lights and the "printed" notices. */
+function PrintTiming(props: { rowsPerS: number; measuredAt: number | null }) {
+  const [, patch] = useSettings();
+  const [jobId, setJobId] = useState<number | null>(null);
+  const [t0, setT0] = useState<number | null>(null);
+  const [now, setNow] = useState(Date.now());
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+  const job = jobId != null ? jobs.value.get(jobId) : undefined;
+  const state = job?.state;
+  useEffect(() => { if (state === "printing" && t0 == null) setT0(Date.now()); }, [state]);
+  useEffect(() => {
+    if (jobId == null) return;
+    const t = setInterval(() => setNow(Date.now()), 100);
+    return () => clearInterval(t);
+  }, [jobId]);
+  const start = async () => {
+    setBusy(true); setResult(null); setT0(null);
+    try {
+      const r = await send<{ job: any }>("POST", "/api/printer/timing-print");
+      trackJob(r.job);
+      setJobId(r.job.id);
+    } catch (e) { toast((e as Error).message); } finally { setBusy(false); }
+  };
+  const stopped = async () => {
+    setBusy(true);
+    try {
+      const r = await send<{ rows_per_s: number; seconds: number }>("POST", "/api/printer/timing", { job_id: jobId });
+      await patch({});
+      setResult(`The slip took ${r.seconds} s: ${r.rows_per_s} dot rows a second (${(r.rows_per_s / 8).toFixed(1)} mm/s).`);
+      setJobId(null); setT0(null);
+      toast("Print timing saved");
+    } catch (e) { toast((e as Error).message, 3500); } finally { setBusy(false); }
+  };
+  const failed = state === "failed" || state === "cancelled";
+  const mmS = props.rowsPerS / 8;
+  const note10 = Math.round((800 + 72) / props.rowsPerS); // a 10 cm slip plus the end feed
+  return (
+    <>
+      <h2 class="section">Print timing</h2>
+      <div class="glass card stack">
+        <div class="row" style="justify-content:space-between;align-items:baseline">
+          <span class="h3">{mmS.toFixed(1)} mm a second</span>
+          <span class="cap">{props.measuredAt ? `Measured ${timeAgo(props.measuredAt)}` : "Standard, not measured"}</span>
+        </div>
+        <p class="small" style="margin:0">A 10 cm slip takes about {note10} s. The progress bar, the time left, the lights and the “printed” messages all use this.</p>
+        {jobId == null ? (
+          <>
+            {result && <Banner kind="info">{result}</Banner>}
+            <ol class="small steps">
+              <li>Print the timing slip (about 15 cm long).</li>
+              <li>Watch the paper. Tap <b>Paper stopped</b> the moment it stops moving.</li>
+            </ol>
+            <button class="btn block" disabled={busy} onClick={start}>Print timing slip</button>
+            {props.measuredAt && <button class="linkbtn" style="align-self:flex-start" onClick={() => send("POST", "/api/printer/timing", { job_id: null }).then(() => patch({})).then(() => toast("Back to the standard speed"))}>Use the standard speed</button>}
+          </>
+        ) : failed ? (
+          <>
+            <Banner>The timing slip didn't print{job?.error ? ` (${job.error})` : ""}. Check the printer and try again.</Banner>
+            <button class="btn block" onClick={() => setJobId(null)}>OK</button>
+          </>
+        ) : (
+          <>
+            <div class="timer num" aria-live="off">{t0 ? ((now - t0) / 1000).toFixed(1) : "0.0"}<span> s</span></div>
+            <p class="cap center" style="margin:0">{t0 ? "Printing… tap when the paper stops." : "Waiting for the printer to start…"}</p>
+            <button class="btn-green block" style="min-height:72px;font-size:20px" disabled={busy || !t0} onClick={stopped}>Paper stopped</button>
+            <button class="btn btn-ghost small" onClick={() => { setJobId(null); setT0(null); }}>Cancel</button>
+          </>
+        )}
+      </div>
     </>
   );
 }
@@ -236,6 +312,7 @@ function ButtonPage() {
   if (!s) return null;
   const on = s.button.enabled !== false;
   const b2 = s.button2 ?? { enabled: false, pin: 27, single: "none", double: "none", long: "none" };
+  const both = on && !!b2.enabled; // two buttons: the Wi-Fi reset needs both held
   const gestures = (key: "button" | "button2", b: any, name: string) => (
     <div class="glass grp">
       {(["single", "double", "long"] as const).map((g) => (
@@ -247,7 +324,9 @@ function ButtonPage() {
           </SelectEl>
         </div>
       ))}
-      {key === "button" && <div class="lrow"><span class="grow">Hold for 30 seconds</span><span class="meta">Reset Wi-Fi (fixed)</span></div>}
+      {(both ? key === "button2" : key === "button" || (key === "button2" && !on)) && (
+        <div class="lrow"><span class="grow">{both ? "Hold both buttons for 30 seconds" : "Hold for 30 seconds"}</span><span class="meta">Reset Wi-Fi (fixed)</span></div>
+      )}
     </div>
   );
   return (
@@ -268,7 +347,9 @@ function ButtonPage() {
         <>
           <span class="sect">What a press does</span>
           {gestures("button", s.button, "Button 1")}
-          <p class="dim tiny" style="margin:8px 6px">Holding button 1 for 30 seconds always starts Wi-Fi setup again: the light blinks three times, then let go.</p>
+          <p class="dim tiny" style="margin:8px 6px">{both
+            ? "With two buttons, Wi-Fi setup starts again only when both are held down together for 30 seconds: the light blinks three times, then let go. Holding one button that long is just a long press."
+            : "Holding the button for 30 seconds always starts Wi-Fi setup again: the light blinks three times, then let go."}</p>
         </>
       )}
 
@@ -480,6 +561,73 @@ function ColourSheet(props: { title: string; value: string; onSave: (hex: string
   );
 }
 
+/** How the effect runs along one strip: one line, or two mirrored sides (a strip folded or wrapped
+ *  round). Mirrors backend hw/neopixel.py layout_frame. */
+function StripLayout(props: { st: any; n: number; onChange: (p: any) => void }) {
+  const { st } = props;
+  const count = st.count ?? 30;
+  const mirror = st.layout === "mirror" && count >= 2;
+  const split = Math.max(1, Math.min(count - 1, st.split || Math.floor(count / 2)));
+  const back = st.mirror_reverse ?? true;
+  const first = st.reverse ? split : 1;
+  const s2 = back ? (st.reverse ? split + 1 : count) : (st.reverse ? count : split + 1);
+  return (
+    <>
+      <div class="lrow col">
+        <span>Layout</span>
+        <Seg label={`Strip ${props.n} layout`} value={mirror ? "mirror" : "line"} onChange={(v) => props.onChange({ layout: v, split: st.split || Math.floor(count / 2) })}
+          options={[{ value: "line", label: "One line" }, { value: "mirror", label: "Two mirrored sides" }]} />
+        <span class="cap">{mirror
+          ? "The strip has two sides that show the same thing: side 2 copies side 1. Use it for a strip that runs up one side and down the other."
+          : "Effects run along the whole strip, from one end to the other."}</span>
+      </div>
+      {mirror && (
+        <div class="lrow"><div class="grow"><div>Side 1 ends at LED</div><div class="cap">Side 2 is LEDs {split + 1} to {count}</div></div>
+          <NumberField label={`Strip ${props.n}: last LED of side 1`} min={1} max={count - 1} value={split} onChange={(v) => props.onChange({ split: v })} /></div>
+      )}
+      {mirror && (
+        <ToggleRow label="Side 2 runs the other way" sub={`On when LED ${count} sits next to LED 1, as on a strip wrapped round.`} checked={back}
+          onChange={(v) => props.onChange({ mirror_reverse: v })} />
+      )}
+      <ToggleRow label={mirror ? "Start at the other end" : "Reverse direction"} sub={mirror ? "Start each side from the far end instead." : `Start from LED ${count} instead of LED 1.`}
+        checked={!!st.reverse} onChange={(v) => props.onChange({ reverse: v })} />
+      <div class="lrow"><span class="cap grow">{mirror
+        ? `Print progress starts at LED ${first} on side 1 and LED ${s2} on side 2, and fills both sides together.`
+        : `Print progress starts at LED ${st.reverse ? count : 1} and fills to LED ${st.reverse ? 1 : count}.`}</span></div>
+    </>
+  );
+}
+
+/** The live strip, split into its sides when mirrored. Each side is drawn from where its effect
+ *  starts, so mirrored sides look the same. */
+function StripPreview(props: { frame: string[]; cfg: any; n: number; many: boolean; offline: boolean }) {
+  const { frame, cfg } = props;
+  const count = frame.length;
+  const dot = (c: string) => <i style={{ background: c, boxShadow: c !== "#000000" ? `0 0 6px ${c}` : "none" }} />;
+  const rows: { label: string; px: string[] }[] = [];
+  if (cfg.layout === "mirror" && count >= 2) {
+    const split = Math.max(1, Math.min(count - 1, cfg.split || Math.floor(count / 2)));
+    const s1 = frame.slice(0, split), s2 = frame.slice(split);
+    const r1 = !!cfg.reverse, r2 = (cfg.mirror_reverse ?? true) !== !!cfg.reverse;
+    rows.push({ label: r1 ? `Side 1 · LED ${split} → 1` : `Side 1 · LED 1 → ${split}`, px: r1 ? [...s1].reverse() : s1 });
+    rows.push({ label: r2 ? `Side 2 · LED ${count} → ${split + 1}` : `Side 2 · LED ${split + 1} → ${count}`, px: r2 ? [...s2].reverse() : s2 });
+  } else {
+    rows.push({ label: cfg.reverse ? `LED ${count} → 1` : `LED 1 → ${count}`, px: cfg.reverse ? [...frame].reverse() : frame });
+  }
+  return (
+    <div class="stripprev">
+      {props.many && <span class="cap">Strip {props.n}{props.offline ? " · not connected (preview only)" : ""}</span>}
+      {!props.many && props.offline && <span class="cap">Not connected (preview only)</span>}
+      {rows.map((r) => (
+        <div>
+          <span class="cap tiny">{r.label}</span>
+          <div class="ledrow" aria-hidden="true">{r.px.map(dot)}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Find the strip's colour order: show red, then green, and ask what each looks like. */
 function ColourOrderTest() {
   const [, patch] = useSettings();
@@ -582,9 +730,8 @@ function LightsPage() {
           {live && (
             <div class="glass card" aria-label="What the strips show now">
               <div class="row" style="justify-content:space-between"><span class="lbl">Live</span><span class="cap">{STRIP_EVENTS.find(([k]) => k === live.event)?.[1]}</span></div>
-              {live.frames.map((fr) => (
-                <div class="ledrow" aria-hidden="true">{fr.map((c) => <i style={{ background: c, boxShadow: c !== "#000000" ? `0 0 6px ${c}` : "none" }} />)}</div>
-              ))}
+              {live.frames.map((fr, i) => <StripPreview frame={fr} cfg={strips[i] ?? {}} n={i + 1} many={live.frames.length > 1}
+                offline={!!(hw?.neopixel.strip_errors[`strip${i}`] ?? hw?.problems[`strip${i}`])} />)}
             </div>
           )}
           <span class="sect">Strips</span>
@@ -599,12 +746,11 @@ function LightsPage() {
                 <div class="lrow"><label for={`sc${i}`} class="grow">Number of LEDs</label>
                   <NumberField id={`sc${i}`} label={`Strip ${i + 1}: number of LEDs`} min={1} max={450} value={st.count}
                     onChange={(v) => setStrips(strips.map((x, k) => (k === i ? { ...x, count: v } : x)))} /></div>
-                <ToggleRow label="Reverse direction" sub="If effects run the wrong way along the strip." checked={!!st.reverse}
-                  onChange={(v) => setStrips(strips.map((x, k) => (k === i ? { ...x, reverse: v } : x)))} />
+                <StripLayout st={st} n={i + 1} onChange={(p) => setStrips(strips.map((x, k) => (k === i ? { ...x, ...p } : x)))} />
               </div>
             </>
           ))}
-          {strips.length < 2 && <button class="add-row" onClick={() => setStrips([...strips, { pin: strips[0]?.pin === 10 ? 20 : 10, count: 30, reverse: false }])}><IconPlus class="i" width={18} />Add a second strip</button>}
+          {strips.length < 2 && <button class="add-row" onClick={() => setStrips([...strips, { pin: strips[0]?.pin === 10 ? 20 : 10, count: 30, reverse: false, layout: "line", split: 15, mirror_reverse: true }])}><IconPlus class="i" width={18} />Add a second strip</button>}
           <p class="dim tiny" style="margin:8px 6px">Up to 450 LEDs per strip. Strip 1 uses GPIO10 (header pin 19), strip 2 GPIO20 (pin 38). Power long strips from their own 5 V supply, join its ground to the Pi's, and add a level shifter if the first LED flickers.</p>
 
           <span class="sect">Look</span>
@@ -644,6 +790,20 @@ function LightsPage() {
                     {EFFECTS.map(([v, l]) => <option value={v}>{l}</option>)}
                   </SelectEl>
                 </div>
+                {e.effect === "progress" && (
+                  <>
+                    <div class="lrow col">
+                      <span>How the bar fills</span>
+                      <Seg label="How the print progress bar fills" value={n.progress_style ?? "smooth"} onChange={(v) => patch({ neopixel: { progress_style: v } })}
+                        options={[{ value: "step", label: "One LED at a time" }, { value: "smooth", label: "Smooth" }]} />
+                      <span class="cap">{(n.progress_style ?? "smooth") === "step"
+                        ? "Each LED comes on fully as the print reaches it."
+                        : "The next LED fades in as the print gets closer to it."}</span>
+                    </div>
+                    <ToggleRow label="Glowing front LED" sub="The next LED to light glows gently, so you can see the bar is moving." checked={n.progress_pulse ?? true}
+                      onChange={(v) => patch({ neopixel: { progress_pulse: v } })} />
+                  </>
+                )}
                 {k > 0 && (
                   <div class="lrow" style="gap:14px;flex-wrap:wrap">
                     <span style="flex:none">Colours</span>
@@ -771,8 +931,31 @@ function WeatherPage() {
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { if (s?.weather.lat != null) get<any>("/api/sources/weather").then(setNow).catch(() => {}); }, [s?.weather.lat]);
+  const [why, setWhy] = useState<string | null>(null);
+  const [mo, setMo] = useState<{ has_key: boolean; key_end?: string | null } | null>(null);
+  const [key, setKey] = useState("");
+  const [keyBusy, setKeyBusy] = useState(false);
+  const provider = s?.weather.provider ?? "open-meteo";
+  const reload = () => {
+    if (s?.weather.lat == null) return;
+    setNow(null);
+    get<any>("/api/sources/weather").then((x) => {
+      setNow(x);
+      if (!x.forecast) get<any>("/api/sources/status").then((st) => setWhy(st.sources?.weather?.message ?? null)).catch(() => {});
+    }).catch(() => {});
+  };
+  useEffect(reload, [s?.weather.lat, provider]);
+  useEffect(() => { get<any>("/api/sources/weather/metoffice").then(setMo).catch(() => {}); }, []);
   if (!s) return null;
+  const saveKey = async (k: string) => {
+    setKeyBusy(true);
+    try {
+      const r = await send<any>("POST", "/api/sources/weather/metoffice", { api_key: k });
+      setMo(r); setKey("");
+      if (k) { await patch({ weather: { provider: "metoffice" } }); toast(r.checked ? "Key works. Using the Met Office" : "Key saved. Using the Met Office"); }
+      else { settings.value = await api.settings(); toast("Met Office key removed"); }
+    } catch (x) { toast((x as Error).message, 4000); } finally { setKeyBusy(false); }
+  };
   const save = async (e: Event) => {
     e.preventDefault();
     setBusy(true); setErr(null);
@@ -791,7 +974,7 @@ function WeatherPage() {
         <div class="glass grp">
           <div class="lrow kv-row"><span class="grow">Place</span><span class="meta">{s.weather.place}</span></div>
           {f && <div class="lrow kv-row"><span class="grow">Now</span><span class="meta">{Math.round(f.now_temp)}°{s.weather.units} · {f.now_text}</span></div>}
-          {now && !f && <div class="lrow"><span class="grow" style="color:var(--c-pink)">Can't reach the weather service.</span></div>}
+          {now && !f && <div class="lrow"><span class="grow" style="color:var(--c-pink)">{why ?? "Can't reach the weather service."}</span></div>}
         </div>
       )}
       <form onSubmit={save} class="glass card" style="margin-top:12px">
@@ -802,7 +985,37 @@ function WeatherPage() {
       </form>
       <label class="field-label">Units</label>
       <Seg label="Units" value={s.weather.units} onChange={(v) => patch({ weather: { units: v } })} options={[{ value: "C", label: "°C" }, { value: "F", label: "°F" }]} />
-      <p class="dim tiny" style="margin:12px 6px">Forecasts come from Open-Meteo (free, no account). If it can't be reached, prints use the last forecast from the past 3 hours, or say "Weather unavailable".</p>
+      <h2 class="section">Forecast from</h2>
+      <div class="glass card stack">
+        <Seg label="Weather service" value={provider} onChange={(v) => {
+          if (v === "metoffice" && !mo?.has_key) { document.getElementById("mokey")?.focus(); toast("Add your Met Office API key first"); return; }
+          patch({ weather: { provider: v } });
+        }} options={[{ value: "open-meteo", label: "Open-Meteo" }, { value: "metoffice", label: "Met Office" }]} />
+        <p class="cap" style="margin:0">{provider === "metoffice"
+          ? "The Met Office's own forecast for your exact spot (DataHub site-specific forecast). Best for the UK."
+          : "Free, no account needed. Works anywhere."}</p>
+      </div>
+      <h2 class="section">Met Office API key</h2>
+      <div class="glass card stack">
+        {mo?.has_key ? (
+          <div class="row"><span class="grow">Key ending <span class="mono">…{mo.key_end}</span></span>
+            <button class="btn small btn-danger" disabled={keyBusy} onClick={() => saveKey("")}>Remove</button></div>
+        ) : (
+          <>
+            <ol class="small steps">
+              <li>Sign up free at <a class="linkbtn" href="https://datahub.metoffice.gov.uk/" target="_blank" rel="noopener">datahub.metoffice.gov.uk</a>.</li>
+              <li>Subscribe to <b>Site Specific Forecast</b> (the free Global spot plan).</li>
+              <li>Copy the API key from your subscription and paste it here.</li>
+            </ol>
+            <label class="sr-only" for="mokey">Met Office API key</label>
+            <textarea id="mokey" class="input mono" style="min-height:76px;font-size:13px;word-break:break-all" placeholder="Paste the API key" spellcheck={false} autoComplete="off"
+              value={key} onInput={(e) => setKey((e.target as HTMLTextAreaElement).value)} />
+            <button class="btn-green block" disabled={keyBusy || key.trim().length < 10} onClick={() => saveKey(key.trim())}>{keyBusy ? "Checking the key…" : "Save and use the Met Office"}</button>
+          </>
+        )}
+        <p class="cap" style="margin:0">The key is kept on the printer only, never in backups or logs. The free plan has a daily request limit; the printer only asks when it prints the weather or you open this page.</p>
+      </div>
+      <p class="dim tiny" style="margin:12px 6px">If the service can't be reached, prints use the last forecast from the past 3 hours, or say "Weather unavailable". Place search always uses Open-Meteo.</p>
     </>
   );
 }
@@ -1573,7 +1786,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
   { id: "fonts", Icon: IconFont, title: "Fonts", group: "Printing", Component: FontsPage },
   { id: "history", Icon: IconHistory, title: "History", group: "Printing", Component: HistoryPrefs, meta: () => { const h = settings.value?.history; return h ? (h.max_days ? `${h.max_days} days` : "Forever") : ""; } },
   // What it prints
-  { id: "weather", Icon: IconCloud, title: "Weather", group: "What it prints", Component: WeatherPage, meta: () => settings.value?.weather?.place || "Not set" },
+  { id: "weather", Icon: IconCloud, title: "Weather", group: "What it prints", Component: WeatherPage, meta: () => (settings.value?.weather?.place || "Not set") + (settings.value?.weather?.provider === "metoffice" ? " · Met Office" : "") },
   { id: "google", Icon: IconCalendar, title: "Google Calendar & Tasks", group: "What it prints", Component: GooglePage, meta: googleMeta },
   { id: "fortunes", Icon: IconStar, title: "Fortunes", group: "What it prints", Component: FortunesPage },
   // Messages

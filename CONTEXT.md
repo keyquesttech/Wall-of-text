@@ -81,11 +81,11 @@ Read next:
   - **Schedule** button: schedules only that message, once or repeating. The full editor is in Schedules.
 - **Schedules:** **New** opens the full editor, with "Start from" chips and Repeat / Once / No set time. Routines are made of blocks. The List is not a block.
 - **Settings**, in six groups:
-  - **Printing:** Printer · Paper roll (roll length, length calibration slip) · Fonts · History (up to forever)
-  - **What it prints:** Weather · Google Calendar & Tasks · Fortunes (CSV upload, no repeats within a round)
+  - **Printing:** Printer (incl. Print timing: measured paper speed) · Paper roll (roll length, length calibration slip) · Fonts · History (up to forever)
+  - **What it prints:** Weather (Open-Meteo or Met Office DataHub with an API key) · Google Calendar & Tasks · Fortunes (CSV upload, no repeats within a round)
   - **Messages:** Waiting for your OK · Guest page · Email · Telegram (connection, people, print style, commands, templates)
   - **Time & schedules:** Schedules (missed-print policy incl. "print a note") · Date & time (NTP or set by hand, time zone)
-  - **Hardware:** Buttons (1 and an optional 2) · Lights (panel light and/or LED strip: effects per status, colour wheel editor, colour-order test) · Fan
+  - **Hardware:** Buttons (1 and an optional 2) · Lights (panel light and/or LED strip: one-line or mirrored-sides layout, effects per status, colour wheel editor, colour-order test) · Fan
   - **System:** Wi-Fi · Passwords & access · Backup (incl. USB) · Device (status, scheduled restart, power) · Display
 - **Google:**
   - Your own Cloud project with a "Desktop app" client. The user's project is **Internal** (Workspace).
@@ -108,7 +108,7 @@ Read next:
 On the Pi, in `~/Wall_of_text`:
 
 ```bash
-cd backend && ../.venv/bin/python -m pytest -q          # 293 tests, ~70 s
+cd backend && ../.venv/bin/python -m pytest -q          # 304 tests, ~70 s
 cd frontend && PATH=$HOME/.local/node/bin:$PATH npm run build
 tools/smoke/run_server.sh &                              # mock backend on :8099 (fresh data each start; password root)
 .venv/bin/python tools/smoke/smoke.py && .venv/bin/python tools/smoke/a11y.py   # a11y must report 0 serious/critical
@@ -139,7 +139,7 @@ Gotchas:
 
 ## 7. Still open
 
-- **Hardware:** wire the fan through a transistor/MOSFET or relay and confirm with Test; confirm the strip colours; wire and test the button(s) and panel light (30 s reset hold; button 2 if fitted); watch the print-progress bar on the strip during a real print.
+- **Hardware:** wire the fan through a transistor/MOSFET or relay and confirm with Test; confirm the strip colours; wire and test the button(s) and panel light (30 s reset hold; with button 2 fitted, both held together); watch the print-progress bar on the strip during a real print; run Print timing on the real printer; try a real Met Office key.
   - The user keeps a hardware test checklist in Claude's memory. Leave it alone unless asked.
 - **Phone tests:** the setup network and captive portal; `walloftext.local` from Windows, iPhone and Android.
 - **Accounts:** confirm the Google sign-in, Gmail and Telegram with the real accounts; rotate the Telegram token.

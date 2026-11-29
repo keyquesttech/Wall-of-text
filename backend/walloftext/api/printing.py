@@ -179,6 +179,52 @@ async def calibration_print(request: Request):
     return {"job": svc.queue.get(job_id)}
 
 
+@router.post("/printer/timing-print", status_code=201)
+async def timing_print(request: Request):
+    """Print-time calibration, step 1: print a long slip; the app then times it."""
+    from datetime import datetime
+    svc = request.app.state.svc
+    doc = {"blocks": [{"type": "slip", "template": "timing", "data": {"now": datetime.now().isoformat(timespec="minutes")}}]}
+    job_id = svc.print_document(doc, "System", "Print timing", meta={"timing": True})
+    return {"job": svc.queue.get(job_id)}
+
+
+class TimingBody(BaseModel):
+    job_id: int | None = None  # None = back to the standard speed
+
+
+REACTION_S = 0.35  # people tap a little after the paper stops
+
+
+@router.post("/printer/timing")
+async def set_timing(body: TimingBody, request: Request):
+    """Print-time calibration, step 2: "Paper stopped" was tapped. The time since the slip started
+    printing gives the real paper speed (dot rows per second)."""
+    import io
+    import time as _time
+    from PIL import Image
+    from ..queue.worker import DEFAULT_ROWS_PER_S, FEED_ROWS
+    svc = request.app.state.svc
+    if body.job_id is None:
+        svc.app_settings.patch({"printer": {"rows_per_s": DEFAULT_ROWS_PER_S, "timing_measured_at": None}})
+        return {"rows_per_s": DEFAULT_ROWS_PER_S}
+    row = svc.store.conn().execute("SELECT * FROM jobs WHERE id=?", (body.job_id,)).fetchone()
+    if not row or row["state"] not in ("printing", "done") or not row["started_at"]:
+        return JSONResponse({"error": "not_started", "message": "The timing slip hasn't started printing yet."}, status_code=409)
+    p = svc.app_settings.get("printer")
+    height = Image.open(io.BytesIO(row["bitmap"])).height
+    rows = height + FEED_ROWS + 24 * int(p.get("extra_feed", 0))
+    elapsed = _time.time() - row["started_at"] - REACTION_S
+    if elapsed < 2:
+        return JSONResponse({"error": "too_soon", "message": "That was too quick. Wait until the paper has stopped."}, status_code=400)
+    rps = round(rows / elapsed, 1)
+    if not 10 <= rps <= 400:
+        return JSONResponse({"error": "out_of_range", "message": f"That works out at {rps} dot rows a second, which can't be right. Try again."},
+                            status_code=400)
+    svc.app_settings.patch({"printer": {"rows_per_s": rps, "timing_measured_at": int(_time.time())}})
+    return {"rows_per_s": rps, "seconds": round(elapsed, 1), "rows": rows}
+
+
 class CalibrationBody(BaseModel):
     measured_mm: float | None = Field(default=None, ge=60, le=140)  # None = back to the nominal 203 dpi
 

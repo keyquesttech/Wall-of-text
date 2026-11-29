@@ -444,3 +444,9 @@ a.btn-green, a.btn { text-decoration: none; }
 /* sliders printed on the paper (Image mode): ink, not glass */
 .paperctl .sldhead label, .paperctl .sldhead output { color: #3A3C40; font-size: 13px; font-weight: 600; }
 .paperctl .sld { height: 40px; }
+
+/* Print timing stopwatch */
+.timer { text-align: center; font-size: 56px; font-weight: 800; color: var(--hi); letter-spacing: -.02em; line-height: 1; padding: 8px 0 0; }
+.timer span { font-size: 22px; color: var(--muted-sm); font-weight: 600; }
+.stripprev { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.stripprev .ledrow { margin-top: 4px; }

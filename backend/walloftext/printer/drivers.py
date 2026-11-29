@@ -123,6 +123,7 @@ class EscposUsbPrinter:
         self.device = device
         self.band_rows = band_rows
         self.band_pause_s = band_pause_s
+        self.rows_per_s = ROWS_PER_S  # paper speed; Settings › Printer › Print timing measures it
         self._lock = threading.Lock()
         self._cache: tuple[float, PrinterStatus] | None = None
 
@@ -172,7 +173,7 @@ class EscposUsbPrinter:
             raise FileNotFoundError("printer device node not found")
         bands = raster_bytes(img, self.band_rows)
         total_rows = img.height * copies + FEED_DOT_ROWS * (3 + extra_feed)
-        expected = total_rows / ROWS_PER_S
+        expected = total_rows / max(5.0, float(self.rows_per_s or ROWS_PER_S))
         t0 = time.monotonic()
         last = [-1]
 

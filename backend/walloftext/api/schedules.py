@@ -127,6 +127,43 @@ async def set_place(body: PlaceBody, request: Request):
     return res
 
 
+class MetOfficeKeyBody(BaseModel):
+    api_key: str | None = Field(default=None, max_length=4000)  # None or "" = forget the key
+
+
+@router.get("/sources/weather/metoffice")
+async def metoffice_status(request: Request):
+    key = request.app.state.svc.extras["sources"]._secrets().get("metoffice").get("api_key")
+    return {"has_key": bool(key), "key_end": key[-4:] if key else None}
+
+
+@router.post("/sources/weather/metoffice")
+async def metoffice_key(body: MetOfficeKeyBody, request: Request):
+    """Save (after checking it with a real forecast for the saved place) or forget the API key."""
+    from ..sources.metoffice import MetOffice, MetOfficeError
+    svc = request.app.state.svc
+    src = svc.extras["sources"]
+    key = (body.api_key or "").strip()
+    if not key:
+        src._secrets().set("metoffice", {"api_key": None})
+        if svc.app_settings.get("weather").get("provider") == "metoffice":
+            svc.app_settings.patch({"weather": {"provider": "open-meteo"}})
+        return {"has_key": False}
+    w = svc.app_settings.get("weather")
+    if w.get("lat") is not None:
+        mo = MetOffice(lambda: key, src.tz, None, src.http)
+        try:
+            await mo.forecast(w["lat"], w["lon"], w.get("place") or "Here", w.get("units", "C"))
+        except MetOfficeError as exc:
+            return JSONResponse({"error": "rejected", "message": str(exc)}, status_code=400)
+        except Exception:
+            return JSONResponse({"error": "unreachable", "message": "Can't reach the Met Office right now. Check the key and try again."},
+                                status_code=502)
+    src._secrets().set("metoffice", {"api_key": key})
+    src._weather_cache = None
+    return {"has_key": True, "key_end": key[-4:], "checked": w.get("lat") is not None}
+
+
 @router.get("/sources/weather")
 async def weather_now(request: Request):
     f, stale = await request.app.state.svc.extras["sources"].weather()

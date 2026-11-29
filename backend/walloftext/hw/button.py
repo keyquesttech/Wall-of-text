@@ -31,6 +31,12 @@ class GestureDetector:
         self._last_edge = -1.0
         self._pending_single_at: float | None = None
         self._armed = False
+        self.last_hold: tuple[float, float] = (-1e9, 0.0)  # (released at, held for): for two-button reset
+
+    def held_for(self, t: float | None = None) -> float:
+        """Seconds the button has been held down now (0 if it's up)."""
+        t = self.clock() if t is None else t
+        return 0.0 if self._down_at is None else t - self._down_at
 
     def press(self, t: float | None = None) -> None:
         t = self.clock() if t is None else t
@@ -47,6 +53,7 @@ class GestureDetector:
         self._last_edge = t
         held = t - self._down_at
         self._down_at = None
+        self.last_hold = (t, held)
         if held >= RESET_S:
             self._pending_single_at = None
             self.emit("reset")

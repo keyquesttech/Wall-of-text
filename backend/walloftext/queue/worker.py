@@ -23,6 +23,12 @@ log = logging.getLogger(__name__)
 DEFAULT_ROLL_M = 10.0  # a common 58 mm roll; set the real length in Settings › Paper roll
 NOMINAL_MM_PER_ROW = 0.125  # 203 dpi = 8 dot rows per mm; Settings › Paper roll › Calibrate refines it
 FEED_ROWS = 24 * 3
+DEFAULT_ROWS_PER_S = 60.0  # paper speed until Settings › Printer › Print timing measures it
+
+
+def print_seconds(rows: int, rows_per_s: float | None) -> float:
+    """How long `rows` dot rows take to come out of the printer."""
+    return rows / max(5.0, float(rows_per_s or DEFAULT_ROWS_PER_S))
 
 
 def _png(img: Image.Image) -> bytes:
@@ -256,7 +262,10 @@ class PrintQueue:
             "paper_left_m": self.paper_left_m(),
             "queue_length": sum(1 for j in pend if j["state"] in ("queued", "printing")),
             "held": sum(1 for j in pend if j["state"] == "held"),
-            "active": {"id": self.active_id, "progress": self.active_progress} if self.active_id else None,
+            "active": {"id": self.active_id, "progress": self.active_progress,
+                       "total_s": round(getattr(self, "active_total_s", 0), 1),
+                       "seconds_left": max(0, round(getattr(self, "active_total_s", 0) * (100 - self.active_progress) / 100))}
+            if self.active_id else None,
         }
 
     def _publish(self, job_id: int) -> None:
@@ -328,6 +337,10 @@ class PrintQueue:
             # keep the upright bitmap; only what goes to the printer is rotated (exact for 1-bit).
             img = img.transpose(Image.Transpose.ROTATE_180)
         extra = int(pset.get("extra_feed", 0)) + int((json.loads(job.get("meta") or "{}") or {}).get("extra_feed", 0))
+        rps = float(pset.get("rows_per_s") or DEFAULT_ROWS_PER_S)
+        if hasattr(self.printer, "rows_per_s"):
+            self.printer.rows_per_s = rps  # progress, the LEDs and "done" follow the measured paper speed
+        self.active_total_s = print_seconds(img.height * (job["copies"] or 1) + FEED_ROWS + 24 * extra, rps)
         last_pub = [0.0]
 
         def progress(p: int) -> None:

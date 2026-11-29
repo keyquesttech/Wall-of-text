@@ -40,8 +40,13 @@ class Sources:
     def __init__(self, svc: "Services", weather: WeatherProvider | None = None,
                  http: httpx.AsyncClient | None = None):
         self.svc = svc
-        self.weather_provider = weather or OpenMeteo(http)
         self.http = http
+        if weather is None:
+            from .metoffice import MetOffice, WeatherSwitch
+            om = OpenMeteo(http)
+            weather = WeatherSwitch(lambda: self.svc.app_settings.get("weather").get("provider", "open-meteo"), om,
+                                    MetOffice(lambda: self._secrets().get("metoffice").get("api_key"), self.tz, om, http))
+        self.weather_provider = weather
         self._google: GoogleAuth | None = None
         # The old PC-made Tasks token is replaced by the in-app Google sign-in.
         (svc.settings.data_dir / "google-token.json").unlink(missing_ok=True)
@@ -60,6 +65,10 @@ class Sources:
             raw.pop("calendars", None)
             raw.pop("tasks", None)
             self.svc.store.set(self.svc.app_settings.KEY, json.dumps(raw))
+
+    def _secrets(self):
+        from ..remote.secrets import Secrets
+        return self.svc.extras.get("secrets") or Secrets(self.svc.settings.data_dir / "secrets.json")
 
     @property
     def google(self) -> GoogleAuth:
@@ -118,7 +127,8 @@ class Sources:
             return f, None
         except Exception as exc:
             log.warning("weather failed: %s", exc)
-            self._fail("weather", "Can't reach the weather service.")
+            from .metoffice import MetOfficeError
+            self._fail("weather", str(exc) if isinstance(exc, MetOfficeError) else "Can't reach the weather service.")
             cached = self._weather_cache
             if cached is None:
                 try:

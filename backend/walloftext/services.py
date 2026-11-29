@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import os
 from dataclasses import dataclass, field
 
@@ -84,8 +85,21 @@ class Services:
         self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self._handle_gesture(gesture, which)))
 
     def on_gesture2(self, gesture: str) -> None:
-        # The 30 s Wi-Fi reset belongs to button 1 only; a very long hold on button 2 is a long press.
-        self.on_gesture("long" if gesture == "reset" else gesture, 2)
+        self.on_gesture(gesture, 2)
+
+    def _two_buttons(self) -> bool:
+        return bool(self.app_settings.get("button2").get("enabled")) and self.app_settings.get("button").get("enabled", True) is not False
+
+    def _other_held(self, which: int) -> bool:
+        """With two buttons, the Wi-Fi reset needs both held for 30 s: is the other one held long
+        enough too (still down, or let go in the last 3 seconds after a 30 s hold)?"""
+        from .hw.button import RESET_S
+        hw = self.hw
+        other = hw.detector2 if which == 1 else hw.detector
+        if other.held_for() >= RESET_S - 1:
+            return True
+        at, held = other.last_hold
+        return held >= RESET_S - 1 and other.clock() - at < 3
 
     async def _handle_gesture(self, gesture: str, which: int = 1) -> None:
         from . import actions
@@ -93,10 +107,15 @@ class Services:
         name = "Button" if which == 1 else "Button 2"
         log.info("%s: %s", name.lower(), gesture)
         self.events.publish("button", {"gesture": gesture, "button": which})
-        if gesture == "reset" and which == 1:
-            await self.wifi.reset()
-            self.led_ctl.update()
-            return
+        if gesture == "reset":
+            # One button: hold it 30 s. Two buttons: hold both 30 s; one alone is just a long press.
+            if not self._two_buttons() or self._other_held(which):
+                if time.monotonic() - getattr(self, "_last_reset", -1e9) > 10:  # both releases: reset once
+                    self._last_reset = time.monotonic()
+                    await self.wifi.reset()
+                    self.led_ctl.update()
+                return
+            gesture = "long"
         action = self.app_settings.get("button" if which == 1 else "button2").get(gesture, "none")
         try:
             msg = await actions.run(self, action, source="Button")  # History groups both buttons
@@ -105,8 +124,13 @@ class Services:
             msg = "That didn't work."
         self.events.publish("toast", {"message": f"{name}: {msg}"})
 
-    def on_reset_armed(self) -> None:
+    def on_reset_armed(self, which: int = 1) -> None:
+        if self._two_buttons() and not self._other_held(which):
+            return  # one of two buttons: not a reset, so don't tell them to let go
         self.led.set("triple_blink")
+
+    def on_reset_armed2(self) -> None:
+        self.on_reset_armed(2)
 
     # -------------------------------------------------------------- misc --
     def on_wifi_change(self, status: WifiStatus) -> None:
@@ -150,7 +174,7 @@ def build(settings: Settings | None = None, nm=None) -> Services:
     app_settings.listeners.append(lambda merged: events.publish("settings", merged))
     detector = GestureDetector(svc.on_gesture, svc.on_reset_armed)
     # Button, panel light, fan and LED strips: built from Settings, rebuilt when they change
-    detector2 = GestureDetector(svc.on_gesture2)
+    detector2 = GestureDetector(svc.on_gesture2, svc.on_reset_armed2)
     svc.hw = Hardware(svc, real, detector, detector2)
     svc.hw.led = led
     svc.hw.apply(force=True)
