@@ -1,5 +1,11 @@
 # Progress
 
+## 29 Nov 2026 (late night): forecasts reused for 15 minutes
+- A fetched forecast is reused for up to 15 minutes (`sources/hub.py` REUSE_S): weather prints,
+  schedule conditions, the routine preview and the Weather page share one fetch (2 Met Office
+  requests). A new place, units or service fetches at once. Older forecasts are still used, up to
+  3 h, only when the service can't be reached.
+
 ## 29 Nov 2026 (night): Logs page, effect colours, Met Office fallback, default place
 - **Settings › Logs** (System): the app's own plain-English log (`store/eventlog.py`, DB migration 11
   `event_log`). Categories: prints, printer, weather, schedules, messages, buttons, Wi-Fi, settings

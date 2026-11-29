@@ -253,3 +253,28 @@ def test_events_become_log_entries(client):
     assert msgs["Button 2: double press."] == "info"
     assert msgs["The printer is out of paper."] == "warning"
     assert msgs["“Note” didn't print: out of paper."] == "error"
+
+
+async def test_forecast_reused_for_15_minutes(client):
+    from walloftext.sources import hub
+    from walloftext.sources.weather import Forecast
+    src = client.svc.extras["sources"]
+    calls = []
+
+    class Counting:
+        async def geocode(self, place):
+            return None
+
+        async def forecast(self, lat, lon, place, units="C"):
+            calls.append((lat, units))
+            return Forecast(place, 9, "Cloudy", 11, 4, 20, "Cloudy", fetched_at=time.time())
+    src.weather_provider, src._weather_cache = Counting(), None
+    for _ in range(3):
+        f, _stale = await src.weather()
+    assert len(calls) == 1 and f.now_temp == 9  # three uses, one fetch
+    f.fetched_at -= hub.REUSE_S + 1  # 15 minutes later
+    await src.weather()
+    assert len(calls) == 2
+    client.patch("/api/settings", json={"weather": {"units": "F"}})  # new units: fetch at once
+    await src.weather()
+    assert calls[-1][1] == "F" and len(calls) == 3

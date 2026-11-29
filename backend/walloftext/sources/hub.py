@@ -18,6 +18,8 @@ from .google import GoogleAuth, GoogleCalendar, GoogleError, GoogleTasks
 from .normalise import any_due, calendar_data, tasks_data
 from .weather import CACHE_S, Forecast, OpenMeteo, WeatherProvider
 
+REUSE_S = 15 * 60  # a fresh forecast is reused this long
+
 if TYPE_CHECKING:
     from ..services import Services
 
@@ -52,6 +54,7 @@ class Sources:
         # The old PC-made Tasks token is replaced by the in-app Google sign-in.
         (svc.settings.data_dir / "google-token.json").unlink(missing_ok=True)
         self._weather_cache: Forecast | None = None
+        self._weather_key: tuple | None = None  # (lat, lon, units, service) the cached forecast was for
         self._status: dict[str, dict] = {}
         self._drop_ical_links()
         self._default_place()
@@ -136,9 +139,16 @@ class Sources:
         if w.get("lat") is None:
             self._fail("weather", "No place set. Add one in Settings › Weather.")
             return None, None
+        # Reuse a forecast for up to 15 minutes (prints, previews and the Weather page share one fetch,
+        # which keeps well inside the Met Office's daily request limit). A new place, units or service
+        # fetches straight away.
+        key = (w["lat"], w["lon"], w.get("units", "C"), w.get("provider", "open-meteo"))
+        c = self._weather_cache
+        if c is not None and self._weather_key == key and time.time() - c.fetched_at < REUSE_S:
+            return c, None
         try:
             f = await self.weather_provider.forecast(w["lat"], w["lon"], w.get("place") or "Here", w.get("units", "C"))
-            self._weather_cache = f
+            self._weather_cache, self._weather_key = f, key
             self.svc.store.set("weather_cache", json.dumps(f.to_dict()))
             self._ok("weather")
             if f.note:

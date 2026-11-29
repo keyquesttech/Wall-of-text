@@ -171,9 +171,9 @@ async def test_weather_cache_used_when_down(env):
     assert f and stale is None
     weather.fail = True
     import time as _t
-    src._weather_cache.fetched_at = _t.time() - 600
+    src._weather_cache.fetched_at = _t.time() - 1200  # older than the 15-minute reuse
     f2, stale2 = await src.weather()
-    assert f2 is not None and stale2 == 10
+    assert f2 is not None and stale2 == 20
     src._weather_cache.fetched_at = _t.time() - 4 * 3600
     f3, _ = await src.weather()
     assert f3 is None
